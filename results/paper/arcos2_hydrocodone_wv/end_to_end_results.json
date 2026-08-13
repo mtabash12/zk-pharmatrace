@@ -1,0 +1,83 @@
+{
+  "iterations": [
+    {
+      "encryption_ms": 2.3,
+      "ipfs_upload_ms": 1563.8,
+      "ipfs_retrieval_ms": 4029.2,
+      "commitment_ms": 18.8,
+      "proof_generation_ms": 35546.4,
+      "network_inclusion_ms": 3322.8,
+      "total_ms": 44483.3,
+      "cid": "QmZBMRcU4aRRKPHd6eE4ED3VzYGVWpnvF3WgJ6os3qi2mZ",
+      "status": "success",
+      "retrieval_ciphertext_integrity_ok": true,
+      "decrypted_record_matches_witness": true
+    },
+    {
+      "encryption_ms": 0.3,
+      "ipfs_upload_ms": 1022.9,
+      "ipfs_retrieval_ms": 6526.7,
+      "commitment_ms": 10.3,
+      "proof_generation_ms": 35344,
+      "network_inclusion_ms": 3302.9,
+      "total_ms": 46207.1,
+      "cid": "QmZ51Mig8KcvhxdwwNguxaUsag2QQXUHSVR6uWcGQfu9Hu",
+      "status": "success",
+      "retrieval_ciphertext_integrity_ok": true,
+      "decrypted_record_matches_witness": true
+    },
+    {
+      "encryption_ms": 0.2,
+      "ipfs_upload_ms": 1716.7,
+      "ipfs_retrieval_ms": 7436.4,
+      "commitment_ms": 21.5,
+      "proof_generation_ms": 35323.9,
+      "network_inclusion_ms": 3312.9,
+      "total_ms": 47811.6,
+      "cid": "QmbkA2LRTG5A1FndjXAtKLKthDwMVa3fNXH8p9VUYqPyrb",
+      "status": "success",
+      "retrieval_ciphertext_integrity_ok": true,
+      "decrypted_record_matches_witness": true
+    },
+    {
+      "encryption_ms": 0.3,
+      "ipfs_upload_ms": 1326.5,
+      "ipfs_retrieval_ms": 3923.6,
+      "commitment_ms": 11.7,
+      "proof_generation_ms": 35074.7,
+      "network_inclusion_ms": 3031.8,
+      "total_ms": 43368.6,
+      "cid": "QmXrLMuiKoeetgGU1omzrXt5U8shRn6jbVaYWtUMFfUkhK",
+      "status": "success",
+      "retrieval_ciphertext_integrity_ok": true,
+      "decrypted_record_matches_witness": true
+    },
+    {
+      "encryption_ms": 0.7,
+      "ipfs_upload_ms": 1297.2,
+      "ipfs_retrieval_ms": 6000.5,
+      "commitment_ms": 9.8,
+      "proof_generation_ms": 34766.7,
+      "network_inclusion_ms": 3115.2,
+      "total_ms": 45190.1,
+      "cid": "QmfTjqEhyVwXsY4iwY74TV2vtFH1fHPsk28gVSkuUpoCpb",
+      "status": "success",
+      "retrieval_ciphertext_integrity_ok": true,
+      "decrypted_record_matches_witness": true
+    }
+  ],
+  "summary": {
+    "repeats": 5,
+    "data_source": "arcos_real",
+    "network": "local",
+    "encryption_ms_median": 0.3,
+    "ipfs_upload_ms_median": 1326.5,
+    "ipfs_retrieval_ms_median": 6000.5,
+    "commitment_ms_median": 11.7,
+    "proof_generation_ms_median": 35323.9,
+    "network_inclusion_ms_median": 3302.9,
+    "total_latency_ms_median": 45190.1,
+    "total_latency_ms_stddev": 1693.9,
+    "success_rate": "5/5"
+  }
+}

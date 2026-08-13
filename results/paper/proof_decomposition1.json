@@ -1,0 +1,36 @@
+{
+  "experiment": "proof_decomposition_ping_baseline",
+  "contract_type": "SmartContract (TrivialContract)",
+  "method": "ping (1 state read + 1 state write, no commitment/comparator/Merkle logic)",
+  "constraints_rows": 314,
+  "compile_time_s": 22.15,
+  "proof_generation_time_ms": {
+    "mean": 19583.8,
+    "median": 19632.3,
+    "stddev": 818.4,
+    "samples": [
+      18436.5,
+      18750.6,
+      18662.7,
+      20369.8,
+      20185.8,
+      20006.8,
+      18692.4,
+      20298.8,
+      21535.8,
+      20540.5,
+      20122.3,
+      20209.9,
+      18738.3,
+      19639.8,
+      18807.8,
+      19268.4,
+      19624.8,
+      18922.6,
+      19644.1,
+      19219
+    ]
+  },
+  "comparison_vs_circuits_ABC": {},
+  "interpretation_note": "ping_share_of_total_latency_pct estimates how much of each circuit's median proving latency is attributable to the shared recursive-proof/scaffolding floor rather than that circuit's own application logic. This does not by itself separate Pickles recursion cost from generic SmartContract method scaffolding cost -- see the file header comment for the additional ZkProgram-baseline experiment that would be needed for that finer split."
+}

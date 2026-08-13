@@ -1,0 +1,38 @@
+[
+  {
+    "records": 100,
+    "data_source": "arcos_real",
+    "encryption_time_ms_median": 1.735,
+    "encryption_time_ms_stddev": 0.551,
+    "decryption_time_ms_median": 1.109,
+    "decryption_time_ms_stddev": 0.491,
+    "plaintext_size_KB": 25.97,
+    "ciphertext_size_KB": 28.71,
+    "overhead_KB": 2.73,
+    "overhead_percent": 10.53
+  },
+  {
+    "records": 500,
+    "data_source": "arcos_real",
+    "encryption_time_ms_median": 6.609,
+    "encryption_time_ms_stddev": 1.122,
+    "decryption_time_ms_median": 4.032,
+    "decryption_time_ms_stddev": 1.453,
+    "plaintext_size_KB": 130.5,
+    "ciphertext_size_KB": 144.17,
+    "overhead_KB": 13.67,
+    "overhead_percent": 10.48
+  },
+  {
+    "records": 1000,
+    "data_source": "arcos_real",
+    "encryption_time_ms_median": 9.619,
+    "encryption_time_ms_stddev": 2.562,
+    "decryption_time_ms_median": 5.946,
+    "decryption_time_ms_stddev": 1.765,
+    "plaintext_size_KB": 261.11,
+    "ciphertext_size_KB": 288.45,
+    "overhead_KB": 27.34,
+    "overhead_percent": 10.47
+  }
+]

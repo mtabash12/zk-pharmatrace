@@ -1,0 +1,14 @@
+[
+  {
+    "records": 100,
+    "upload_time_ms_median": 927.8,
+    "retrieval_time_ms_median": 6653.1,
+    "unique_cids_generated": 1
+  },
+  {
+    "records": 500,
+    "upload_time_ms_median": 1157.1,
+    "retrieval_time_ms_median": 7379.2,
+    "unique_cids_generated": 1
+  }
+]

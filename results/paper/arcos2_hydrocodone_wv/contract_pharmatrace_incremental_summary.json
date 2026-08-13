@@ -1,0 +1,57 @@
+{
+  "summary": [
+    {
+      "Stage": "Commitment Only",
+      "Constraints": 439,
+      "Δ Constraints": "—",
+      "Proof Gen (ms, median)": 20103.4,
+      "Δ Proof Gen (ms)": "—",
+      "Compile (s)": 69.9,
+      "N": 20
+    },
+    {
+      "Stage": "+ Expiry Validation",
+      "Constraints": 469,
+      "Δ Constraints": 30,
+      "Proof Gen (ms, median)": 20311.8,
+      "Δ Proof Gen (ms)": 208.4,
+      "Compile (s)": 69.9,
+      "N": 20
+    },
+    {
+      "Stage": "+ Wallet Auth + Nullifier",
+      "Constraints": 10932,
+      "Δ Constraints": 10463,
+      "Proof Gen (ms, median)": 34980.5,
+      "Δ Proof Gen (ms)": 14668.7,
+      "Compile (s)": 69.9,
+      "N": 20
+    }
+  ],
+  "statisticalTests": [
+    {
+      "Comparison": "A vs B",
+      "n (each group)": 20,
+      "Proof Gen: U": 169,
+      "Proof Gen: p-value": 0.40935574803605235,
+      "Proof Gen: Holm α": 0.05,
+      "Proof Gen: significant?": "No"
+    },
+    {
+      "Comparison": "B vs C",
+      "n (each group)": 20,
+      "Proof Gen: U": 0,
+      "Proof Gen: p-value": 6.811003583351294e-8,
+      "Proof Gen: Holm α": 0.0167,
+      "Proof Gen: significant?": "Yes"
+    },
+    {
+      "Comparison": "A vs C",
+      "n (each group)": 20,
+      "Proof Gen: U": 0,
+      "Proof Gen: p-value": 6.811003583351294e-8,
+      "Proof Gen: Holm α": 0.025,
+      "Proof Gen: significant?": "Yes"
+    }
+  ]
+}

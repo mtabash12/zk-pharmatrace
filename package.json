@@ -1,0 +1,42 @@
+{
+  "name": "zk-pharmatrace",
+  "version": "1.0.0",
+  "description": "ZK-PharmaTrace experimental evaluation scripts (encryption, IPFS, zk-SNARK, security)",
+  "type": "module",
+  "scripts": {
+    "smoke-test": "tsc -p tsconfig.json && node smoke-test/dist/simple-zkapp.js",
+    "exp1-encryption": "node experiments/encryption/aes-benchmark.js",
+    "exp2-ipfs": "node experiments/ipfs/pinata-upload.js",
+    "exp3-zk": "node experiments/proof-benchmark.js",
+    "exp6-decomposition": "node experiments/proof-decomposition-benchmark.js",
+    "exp4-security": "node experiments/security/attack-tests.js",
+    "legacy:zk-pharmatrace-a": "node legacy/standalone-zkprograms/zk-pharmatrace-circuit-a.js",
+    "legacy:zk-pharmatrace-b": "node legacy/standalone-zkprograms/zk-pharmatrace-circuit-b.js",
+    "legacy:zk-pharmatrace-c": "node legacy/standalone-zkprograms/zk-pharmatrace-circuit-c.js",
+    "zk-pharmatrace-contract": "node experiments/contract-bench.js",
+    "zk-pharmatrace-summary": "node experiments/summary.js",
+    "end-to-end": "node experiments/integration/end-to-end-benchmark.js",
+    "test": "npm run exp4-security",
+    "experiment:all": "npm run exp1-encryption && npm run exp2-ipfs && npm run exp3-zk && npm run exp4-security && npm run zk-pharmatrace-contract && npm run end-to-end",
+    "analyze": "npm run zk-pharmatrace-summary",
+    "reproduce": "bash scripts/reproduce-all.sh",
+    "reproduce:d1": "DATASET=1 bash scripts/reproduce-all.sh",
+    "reproduce:d2": "DATASET=2 bash scripts/reproduce-all.sh",
+    "reproduce:all": "DATASET=both bash scripts/reproduce-all.sh",
+    "test:expiry-units": "node tests/expiry-units.test.mjs"
+  },
+  "engines": {
+    "node": "22.23.1"
+  },
+  "dependencies": {
+    "axios": "1.18.1",
+    "dotenv": "16.6.1",
+    "form-data": "4.0.6",
+    "o1js": "1.9.1",
+    "xlsx": "0.18.5"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.43",
+    "typescript": "5.9.3"
+  }
+}

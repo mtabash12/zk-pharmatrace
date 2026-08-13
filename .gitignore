@@ -1,0 +1,24 @@
+# Secrets — never commit real credentials
+.env
+*.jwt
+*.key
+*.pem
+
+# Dependencies
+node_modules/
+
+# Compiled TypeScript output
+smoke-test/dist/
+*.tsbuildinfo
+
+# OS / editor junk
+.DS_Store
+Thumbs.db
+*~
+desktop.ini
+
+# Local scratch results not meant for the reproducibility package
+# (raw experiment results the paper cites SHOULD be committed — see
+# results/ and results_*/ — this only excludes ad-hoc local test runs)
+results/tmp/
+*.local.json
