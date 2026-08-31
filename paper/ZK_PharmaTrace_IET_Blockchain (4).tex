@@ -1,0 +1,975 @@
+
+\documentclass[journal]{IEEEtran}
+
+\usepackage{graphicx}
+\graphicspath{{figures/}{./}}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{amsmath}
+\usepackage{cite}
+\usepackage[hypertexnames=false,hidelinks]{hyperref}
+\usepackage{float}
+\usepackage{placeins}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{stfloats}
+% Float-placement tuning for dense IEEE two-column layouts.
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\dbltopfraction}{0.9}
+\renewcommand{\textfraction}{0.05}
+\renewcommand{\floatpagefraction}{0.75}
+\renewcommand{\dblfloatpagefraction}{0.75}
+\setcounter{topnumber}{6}
+\setcounter{dbltopnumber}{6}
+\setcounter{totalnumber}{8}
+\title{Privacy-Preserving Pharmaceutical Traceability with Mina Zero-Knowledge Applications: Cross-Dataset Characterization of Proof-Generation Latency}
+\author{Majed Tabash, Mona Alsbakhi, and Aiman AbuSamra\\
+\small Faculty of Computer Engineering, Islamic University, Gaza, Palestine\\
+\small Emails: mtabash1@students.iugaza.edu.ps, mona@lubbad.me, aasamra@iugaza.edu.ps\\
+}
+
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Pharmaceutical traceability systems must balance auditability with protection of commercially sensitive transaction data, yet practical blockchain studies rarely isolate the proof-generation cost of progressively stronger privacy and authorization logic. This paper presents ZK-PharmaTrace, an executable Mina-based pharmaceutical traceability prototype that combines zero-knowledge proofs, Poseidon commitments, encrypted IPFS storage, wallet-bound Merkle authorization, expiry consistency/freshness checks, and MerkleMap-backed replay protection. The system is evaluated on \texttt{Mina.LocalBlockchain} using two independent ARCOS-derived transaction samples: 1,889 oxycodone transactions from Addison County, Vermont, and 6,278 hydrocodone transactions from West Virginia. For each dataset, three circuit configurations are evaluated over 20 repetitions. The compiler reports 439 rows for commitment-only verification, 469 rows after adding expiry consistency/freshness, and 10,932 rows for the full authorization/replay path. The first two configurations are not statistically distinguishable after Holm--Bonferroni correction, whereas the full path is significantly slower than both with Cliff's $|\delta|=1.000$. Across both runs, the 24.90$\times$ increase in compiler-reported rows from the baseline to the full path corresponds to a 1.74$\times$ increase in median isolated proving latency. A separate 314-row trivial SmartContract baseline proves in a median 19.63~s, indicating a substantial shared proving/scaffolding floor in the evaluated environment. End-to-end runs succeed 5/5 per dataset, and a 12-scenario adversarial regression suite rejects every exercised attack or fails authenticated decryption as expected. The contribution is an empirical blockchain-systems characterization rather than a new cryptographic primitive.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Blockchain, Zero-Knowledge Proofs, Pharmaceutical Traceability,
+Mina Protocol, Privacy-Preserving Systems, Smart Contracts,
+Performance Evaluation
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+Pharmaceutical supply chains require auditable product movement while simultaneously protecting commercially sensitive information exchanged among manufacturers, distributors, pharmacies, and regulators. Counterfeit medicines, fragmented traceability, and limited interoperability continue to motivate blockchain-based approaches to provenance and supply-chain integrity \cite{musamih_blockchain-based_2021,uddin_blockchain_2021,zakari_blockchain_2022}. Blockchain can provide tamper-evident transaction history and shared verification, but transparent ledgers can also expose metadata or business relationships that participants may not wish to disclose.
+
+Existing pharmaceutical blockchain systems have therefore moved beyond simple provenance records toward richer access-control, storage, and privacy mechanisms. PharmaChain-style systems, smart-contract-based implementations, and recent Hyperledger-based designs improve traceability and counterfeit prevention, but privacy is commonly handled through permissions, pseudonymity, encryption, or off-chain storage rather than private computation over transaction predicates \cite{bandhu_making_2023,bapatla_pharmachain_2023,gomasta_pharmachain_2023,bhuvaneshwari_bsva_2025}. Recent work in IET Blockchain likewise demonstrates the continued practical relevance of blockchain-based medicine tracking in pharmaceutical distribution \cite{ntalasha_iet_2026}.
+
+Zero-knowledge proofs provide a complementary mechanism: a prover can establish that a transaction satisfies specified conditions without revealing the private witness. Their use is increasingly studied in healthcare and regulated data exchange, including privacy-preserving medical-data trading and pharmaceutical recall verification \cite{li_iet_zkp_2024,sitaula_actmeds_2026}. However, these studies target different application predicates, proof systems, and evaluation questions. In particular, the engineering cost of progressively adding commitment, freshness, authorization, and replay protection within a Mina SmartContract has not been characterized through repeated component-level measurements in a pharmaceutical traceability workflow.
+
+This paper presents \textit{ZK-PharmaTrace}, an executable privacy-preserving pharmaceutical traceability prototype built with Mina zero-knowledge applications, encrypted IPFS storage, and wallet-authenticated state transitions. Sensitive transaction payloads remain encrypted off-chain, while the on-chain verification path binds the private transaction fields to a Poseidon commitment, checks expiry-date/slot consistency and freshness, verifies a wallet-bound reporting-entity Merkle path, and updates a MerkleMap-backed replay nullifier. The implementation is evaluated on \texttt{Mina.LocalBlockchain} with two independent ARCOS-derived pharmaceutical distribution samples.
+
+The scientific focus is deliberately empirical. Mina, zero-knowledge proofs, AES-256-GCM, IPFS, Poseidon hashing, and Merkle authentication are established technologies; this work does not claim a new cryptographic primitive. Instead, it asks how the proof-generation latency of an executable Mina SmartContract changes when application-level verification logic is strengthened in controlled stages, and whether the resulting qualitative cost pattern replicates in an independent measurement run. The compiler-reported row counts are therefore treated as implementation-level circuit-size indicators rather than as a universal cross-system complexity metric.
+
+The main contributions are:
+\begin{itemize}
+    \item An executable pharmaceutical traceability workflow that combines private transaction commitments, in-circuit expiry consistency/freshness, wallet-bound reporting-entity authorization, replay protection, and authenticated encrypted off-chain storage.
+    \item A two-run empirical characterization using independent ARCOS-derived samples, with $n=20$ repetitions per circuit configuration, randomized interleaving, Mann--Whitney U tests, Holm--Bonferroni correction, and Cliff's delta.
+    \item A component-level ablation showing a replicated $A\approx B\ll C$ latency pattern: the compiler-reported row count increases from 439 to 10,932 (24.90$\times$), while median isolated proving latency increases by 1.74$\times$ in both runs.
+    \item A separate 314-row trivial SmartContract baseline, end-to-end encrypted-record/witness consistency checks, and a 12-scenario functional adversarial regression suite that provide additional evidence about fixed proving/scaffolding cost and implementation-level security behavior.
+\end{itemize}
+
+\section{Related Work}
+\label{sec:relatedwork}
+
+\subsection{Blockchain-Based Pharmaceutical Traceability Systems}
+
+Blockchain-based pharmaceutical traceability has been investigated for provenance, anti-counterfeiting, auditability, and supply-chain coordination. Musamih et al. proposed an Ethereum/IPFS architecture for drug traceability, while Bandhu et al. evaluated a smart-contract-based implementation and Bapatla et al. and Gomasta et al. developed PharmaChain-style systems for counterfeit prevention and provenance verification \cite{musamih_blockchain-based_2021,bandhu_making_2023,bapatla_pharmachain_2023,gomasta_pharmachain_2023}. A pharmaceutical-focused systematic review further documents the breadth of blockchain traceability proposals and the recurring limitations of conventional centralized or identifier-based approaches \cite{chaabaoui_systematic_2024}.
+
+Recent systems continue to improve deployment realism and transaction handling. Bhuvaneshwari et al. proposed a Hyperledger-based secured vertical aggregation approach for pharmaceutical transaction management \cite{bhuvaneshwari_bsva_2025}. Ntalasha and Sinkolongo reported a blockchain medicine-tracking implementation for the Zambian pharmaceutical context in IET Blockchain \cite{ntalasha_iet_2026}. These systems reinforce the practical value of tamper-evident pharmaceutical tracking, but their principal contribution is traceability and system operation rather than repeated measurement of private zero-knowledge transaction verification.
+
+\subsection{Privacy-Preserving Blockchain and Zero-Knowledge Approaches}
+
+Privacy-preserving blockchain research in healthcare spans pseudonymity, encryption, access control, off-chain storage, and cryptographic verification \cite{sabiri_systematic_2025,uesugi_short_2020}. Li et al. combined blockchain and Groth16 zero-knowledge proofs for regulated medical-data trading, demonstrating that zero-knowledge verification can support policy-constrained data exchange without revealing the underlying medical data \cite{li_iet_zkp_2024}. Related healthcare work has applied zero-knowledge mechanisms to genomic data sharing and electronic health-data exchange \cite{krishappa_blockchain-based_2025,myeong_blockchain_2025}.
+
+The closest pharmaceutical work is ACTMeds, which integrates Ethereum smart contracts with a Groth16-based recall proof so that a regulator can demonstrate that recall conditions are satisfied without disclosing the private incident reason \cite{sitaula_actmeds_2026}. Its evaluation reports repeated on-chain verification measurements for the recall proof. ZK-PharmaTrace addresses a different question: it evaluates three progressively stronger transaction-verification paths inside Mina's Kimchi/Pickles-based SmartContract environment and measures isolated client-side proof generation over repeated trials. Because the systems use different predicates, proof architectures, and timing boundaries, their absolute latency values are not treated as a head-to-head benchmark.
+
+Earlier blockchain healthcare systems such as MedRec and MeDShare established blockchain-mediated access and sharing without zero-knowledge privacy guarantees \cite{azaria2016medrec,xia2017medshare}. Collectively, this literature establishes the feasibility of blockchain for pharmaceutical provenance and of zero-knowledge verification for sensitive healthcare data, but leaves a narrower systems-engineering question insufficiently characterized: how much incremental proving cost is introduced when an executable Mina pharmaceutical transaction path moves from commitment consistency to expiry checks and then to wallet-bound authorization plus replay-state protection?
+
+\subsection{Research Gap and Positioning}
+
+The gap addressed here is therefore not the absence of blockchain, encryption, or zero-knowledge proofs from pharmaceutical research. Rather, it is the absence of a repeated, component-level empirical characterization of these verification stages within an executable Mina pharmaceutical SmartContract workflow. Three boundaries define the contribution. First, the study measures proof-generation latency rather than claiming a new proof system. Second, the ARCOS records provide realistic pharmaceutical transaction attributes, while fields unavailable in ARCOS are explicitly identified as derived or synthetic. Third, the reported 439--10,932 values are compiler-reported circuit rows in the evaluated o1js implementation; they are not presented as a general complexity law for other proving systems or arbitrary Mina circuits.
+
+\begin{table*}[t]
+\caption{Comparative Analysis of Representative Pharmaceutical Blockchain Traceability Approaches}
+\label{tab:comparative_evaluation}
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.1}
+
+\begin{tabular}{p{1.6cm} p{1.7cm} p{1.5cm} p{2.3cm} p{1.6cm} p{2.0cm} p{2.1cm}}
+\hline
+\textbf{Work} &
+\textbf{Platform} &
+\textbf{Real Dataset} &
+\textbf{Privacy Mechanism} &
+\textbf{Proof System} &
+\textbf{Reported Evaluation Metrics} &
+\textbf{Main Focus} \\
+\hline
+
+Musamih et al. \cite{musamih_blockchain-based_2021} &
+Ethereum &
+No &
+Hash refs. + IPFS (no crypto. privacy) &
+N/A (no ZKP) &
+Cost / Security Analysis &
+Traceability \\
+
+Bandhu et al. \cite{bandhu_making_2023} &
+Ethereum &
+No &
+Hash-based Integrity &
+N/A (no ZKP) &
+Gas Cost Evaluation &
+Smart Contract Tracking \\
+
+Bapatla et al. \cite{bapatla_pharmachain_2023} &
+Ethereum (KOVAN PoA) &
+No &
+RBAC + RSA pseudonymity &
+N/A (no ZKP) &
+0.22\$/tx; block time 5.6s; Oracle 285ms &
+Counterfeit Prevention \\
+
+Gomasta et al. \cite{gomasta_pharmachain_2023} &
+Hyperledger Fabric &
+No &
+Encryption + Signatures &
+N/A (no ZKP) &
+Security Analysis &
+Provenance Verification \\
+
+Sitaula et al. \cite{sitaula_actmeds_2026} &
+Ethereum (Ganache, local) &
+No (Simulated Pilot) &
+Groth16 ZK Recall Proof &
+Groth16 (non-recursive) &
+Cross-chain verify: 221,582 gas / 523 ms / 1.9 TPS; 164.2\% overhead vs.\ non-ZK recall; STRIDE + SAST/DAST &
+Regulator-Led Recall Governance \\
+
+\textbf{ZK-PharmaTrace} &
+\textbf{Mina zkApps} &
+\textbf{ARCOS-1 + ARCOS-2 (1,889 + 6,278)} &
+\textbf{AES + IPFS + zk-SNARK} &
+\textbf{Mina Kimchi/Pickles (recursive)} &
+\textbf{Ablation + End-to-End (cross-dataset, n=20)} &
+\textbf{Private Transaction Verification} \\
+
+\hline
+\end{tabular}
+
+\end{table*}
+
+Table~\ref{tab:comparative_evaluation} positions ZK-PharmaTrace as an empirical privacy-preserving transaction-verification study rather than as another provenance-only architecture. Its distinguishing evaluation feature is the repeated ablation of progressively stronger proof paths together with end-to-end encrypted-storage integration. Reported Ethereum gas costs in prior work are not directly compared with Mina proving latency because they quantify different execution boundaries and proof architectures.
+\section{Threat Model}
+
+ZK-PharmaTrace assumes that blockchain consensus and cryptographic primitives are secure. Attackers may attempt to modify encrypted off-chain objects, submit unauthorized transactions, replay previous transactions, or access confidential supply-chain information.
+
+\textbf{Adversary Capabilities.} The adversary is assumed to be capable of: (1) modifying encrypted off-chain objects stored on IPFS; (2) submitting transactions on behalf of unauthorized or unregistered wallet identities; (3) replaying previously valid transactions or proofs; (4) attempting to decrypt confidential pharmaceutical payloads without possessing the correct encryption key; (5) submitting a malformed or tampered zero-knowledge proof in an attempt to have an invalid transaction accepted as valid; and (6) attempting to update the on-chain authorized-entity root without possessing the contract owner's private key. The adversary is not assumed to control the Mina blockchain consensus process or to break the underlying cryptographic primitives (AES-256-GCM, Poseidon hashing, or the zk-SNARK proof system) directly. Capabilities (1)--(6) define the broad adversary classes exercised by the twelve concrete attack scenarios in the final regression suite in Section~\ref{sec:security-validation}; the suite additionally probes stale-state witnesses, ciphertext/CID binding, manufacturer/wallet mismatch, authentication-tag integrity, and integer-boundary handling.
+
+\textbf{Trust Assumptions.} The threat model assumes secure blockchain consensus, secure cryptographic primitives, and honest execution of the contract logic on the active Mina instance. It further assumes that wallet private keys are not compromised and that the IPFS pinning provider (Pinata) does not collude with an adversary to censor or withhold legitimately stored data, though its availability is treated as an operational rather than cryptographic dependency (see Limitations).
+
+The system protects transaction confidentiality, validates authorized state transitions, and detects unauthorized modifications. However, it does not guarantee correctness of information entered by legitimate stakeholders.
+
+\section{Proposed ZK-PharmaTrace Framework}
+
+The proposed ZK-PharmaTrace framework addresses key pharmaceutical supply-chain requirements through a combination of blockchain-enabled technologies. As illustrated in Fig.~\ref{fig:zkpharmatrace_framework}, ZK-PharmaTrace maps pharmaceutical supply-chain requirements to specific blockchain-enabled technologies to achieve secure, transparent, and privacy-preserving traceability.
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.9\columnwidth]{Fig1.png}
+\caption{Relationship between pharmaceutical supply-chain requirements and the 
+blockchain-enabled technologies adopted in the proposed ZK-PharmaTrace framework.}
+\label{fig:zkpharmatrace_framework}
+\end{figure}
+
+While Fig.~\ref{fig:zkpharmatrace_framework} illustrates the conceptual mapping between supply-chain requirements and enabling technologies, Fig.~\ref{fig:pipeline} depicts the actual technical data flow through the ZK-PharmaTrace pipeline, from raw transaction data to an authorized on-chain state transition.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=0.88\columnwidth]{Fig2.png}
+\caption{Technical data flow of the ZK-PharmaTrace pipeline, from encrypted transaction submission to verified on-chain state transition.}
+\label{fig:pipeline}
+\end{figure}
+
+ZK-PharmaTrace consists of four main layers: blockchain verification, encrypted decentralized storage, privacy-preserving computation, and user interaction. Mina Protocol provides a lightweight blockchain infrastructure based on recursive zero-knowledge proofs, while zkApps enable privacy-preserving smart-contract execution without revealing sensitive pharmaceutical information \cite{bonneau2020mina,lavin_survey_2024,mina_zkapps_docs}. Smart contracts are implemented using o1js, the official TypeScript-based zkApps development framework \cite{o1js_docs}. Encrypted transaction data is stored through the InterPlanetary File System (IPFS) \cite{benet2014ipfs} using Pinata, whereas wallet-based authentication ensures secure stakeholder interaction.
+\subsection{Blockchain Layer}
+Mina Protocol and zkApps are used for privacy-preserving verification.
+
+\subsection{Storage Layer}
+Sensitive pharmaceutical payloads remain off-chain in encrypted form, while cryptographic digests and compact verification state are used by the zkApp verification path.
+
+\subsection{Encryption Mechanism}
+AES-256-GCM is used for authenticated encryption \cite{nist_gcm}. The benchmark implementation generates a random 256-bit AES key for each run and a fresh 96-bit IV for each encryption operation; the authentication tag is verified during decryption.
+
+\subsection{Encryption-Key Management and Trust Boundary}
+The prototype deliberately separates wallet signing keys from AES data-encryption keys. In the evaluation harness, a random 256-bit AES key is generated for a benchmark run and is retained only by the local benchmark process; the code does not implement a production key-management service, multi-stakeholder key distribution, rotation, escrow, or revocation. Consequently, the experiments evaluate authenticated-encryption cost and failure behavior, not a complete pharmaceutical key-management infrastructure. A production deployment would require an external KMS/HSM or envelope-encryption design with stakeholder-specific authorization and auditable rotation/revocation policies.
+
+\subsection{Access Control}
+Wallet-based authentication is cryptographically bound to reporting-entity authorization in Circuit~C. For each enrolled reporting entity, the authorized-set leaf is \(
+L=\mathrm{Poseidon}(manufacturerId \| pk_x \| pk_{odd})
+\), where the public key is the key registered for that entity. During \texttt{verifyFull()}, the signer public key is obtained directly from \texttt{this.sender.getAndRequireSignatureV2()}, so it is not supplied as an unauthenticated method argument. The circuit reconstructs the wallet-bound leaf and verifies its Merkle path against the on-chain \texttt{manufacturerRoot}. Consequently, a valid path for an authorized \texttt{manufacturerId} cannot be reused with a different signing wallet. The contract owner signature separately protects administrative root updates, while a one-way \texttt{productionMode} lock disables the ablation-only Circuit A/B entry points before non-benchmark use; reported ablation measurements are collected before that lock is enabled.
+
+\section{Materials and Methods}
+
+The ZK-PharmaTrace implementation methodology consists of transaction modeling, privacy-preserving circuit design, secure storage integration, and experimental validation.
+
+\subsection{Transaction Model}
+
+The contract uses the implementation field name \texttt{manufacturerId}; in the ARCOS experiments this value is derived from the \emph{reporter DEA number} and should therefore be interpreted as an \emph{authorized reporting-entity identifier}, not as evidence that every ARCOS reporter is a pharmaceutical manufacturer. The name is retained to match the implementation and benchmark files.
+
+\begin{table*}[t]
+\caption{Transaction Inputs, State, and Disclosure Boundary in the Evaluated Prototype}
+\label{tab:input_boundary}
+\centering
+\scriptsize
+\begin{tabular}{p{2.6cm} p{3.2cm} p{4.4cm} p{5.0cm}}
+\hline
+\textbf{Item} & \textbf{Role in implementation} & \textbf{Origin / handling} & \textbf{Security or disclosure note} \\
+\hline
+\texttt{drugId} & Commitment witness & Encoded from ARCOS NDC & Not stored as contract state \\
+\texttt{batchId} & Commitment witness & Deterministically derived from ARCOS fields & Derived field; not a manufacturer-reported batch identifier \\
+\texttt{manufacturerId} & Commitment + wallet-bound Merkle witness & Encoded from ARCOS reporter DEA number & Authorized leaf binds the identifier to the signing wallet public key \\
+\texttt{expiryDate} & Commitment witness & Historical mapper: transaction-date-derived; timed A/B/C and B0: synthetic future benchmark timestamp & Not manufacturer-reported; constrained in-circuit to the supplied expiry slot \\
+\texttt{quantity} & Commitment witness & ARCOS quantity when available & Bound into the commitment \\
+\texttt{nonce} & Commitment/nullifier input & Random per transaction & Provides commitment freshness and contributes to replay nullifier \\
+\texttt{ciphertextHash} & Commitment witness & Standalone A/B/C/B0: deterministic record-derived stand-in; integration run: digest of real AES-GCM blob & Commitment-bound field element \\
+\texttt{cidDigest} & Commitment witness & Standalone A/B/C/B0: deterministic stand-in; integration run: digest of real Pinata CID & Commitment-bound field element \\
+\texttt{expirySlot} & Expiry-consistency/freshness input & Derived off-circuit from the same expiry timestamp & Bound in-circuit to \texttt{expiryDate} and compared with the public network slot \\
+\texttt{manufacturerRoot}, \texttt{nullifierRoot} & Contract state & Maintained by \texttt{PharmaTraceContract} & Public state roots; underlying sets remain off-chain \\
+\hline
+\end{tabular}
+\end{table*}
+
+The proof-producing methods operate on these values while the contract stores only compact state roots, ownership/mode state, and a transaction counter. The privacy claim in this paper is therefore limited to non-disclosure of the underlying transaction fields by the proof/state transition itself; it does not imply that every operational metadata item in a complete deployment (for example, IPFS access patterns) is hidden.
+
+For the timed standalone benchmark, the A/B/C harness instantiates \texttt{expiryDate} as a synthetic future timestamp (benchmark execution time plus two years), and the B0 baseline uses the same benchmark convention for field comparability. This is distinct from the general ARCOS mapping utility, which derives a historical transaction-date-plus-730-days timestamp. In the accompanying code package, all proof-facing expiry timestamps are normalized to Unix milliseconds, matching Mina's genesis-timestamp and slot-duration units. The synthetic future value is required to exercise the valid slot-freshness path for Circuits B and C because the 2016-derived historical dates predate the benchmark execution date. Accordingly, the timed measurements must not be interpreted as tests over manufacturer-reported or historically valid product-expiry dates. The constraint structure is unchanged by the selected valid \texttt{UInt64} witness value; the reported timings characterize the valid benchmark path actually executed.
+
+\subsection{Circuit Design}
+\label{sec:circuit-design}
+
+The ZK-PharmaTrace Circuit is progressively constructed through three verification stages, implemented on Mina's Kimchi proving system -- a PLONKish arithmetization~\cite{gabizon_plonk_2019} using custom gates and polynomial commitments, composed recursively through the Pickles layer to produce constant-size, blockchain-verifiable proofs \cite{bonneau2020mina}. This recursive PLONKish construction is architecturally distinct from pairing-based, non-recursive schemes such as Groth16, which is referenced elsewhere in this paper only as a comparison point (Section~\ref{sec:relatedwork} and Section~\ref{sec:architectural-comparison}), not as a description of the ZK-PharmaTrace implementation itself. Poseidon commitment verification ensures that hidden transaction attributes correspond to the public commitment. Poseidon~\cite{grassi_poseidon_2021} was selected due to its efficiency in zero-knowledge circuits, providing lower constraint overhead compared with conventional hash functions and making it suitable for zk-SNARK-based verification.
+
+Formally, all three ablation methods use the same commitment function implemented by \texttt{computeCommitment()}:
+\begin{equation}
+\begin{aligned}
+C=\mathrm{Poseidon}(&drugId \| batchId \| manufacturerId \\
+&\| expiryDate \| quantity \| nonce \\
+&\| ciphertextHash \| cidDigest \| D),
+\end{aligned}
+\label{eq:commitment}
+\end{equation}
+where $D$ is a fixed domain-separation field element. Thus, the formal model, Algorithm~\ref{alg:zkpharmatrace-verify}, the SmartContract methods, and the B0 baseline all use the same nine-element Poseidon preimage. Circuit A proves consistency with this commitment. Circuit B (Commitment + Expiry-Slot Freshness) additionally enforces
+\begin{equation}
+expirySlot > \mathtt{network.globalSlotSinceGenesis}.
+\label{eq:expiry}
+\end{equation}
+The network slot is obtained through \texttt{getAndRequireEquals()}. The \texttt{expirySlot} value is derived off-circuit from the same synthetic future \texttt{expiryDate} used in the commitment. Unlike the earlier prototype, the final circuit also proves that the committed date lies inside the slot interval represented by the supplied slot. Let $g$ denote the active Mina instance's genesis timestamp and $\Delta$ its slot duration. Circuit B enforces
+\begin{equation}
+ g + expirySlot\cdot\Delta \le expiryDate < g + (expirySlot+1)\cdot\Delta.
+\label{eq:expiry_binding}
+\end{equation}
+Together, Eqs.~\eqref{eq:expiry} and~\eqref{eq:expiry_binding} bind the private committed expiry timestamp to the fresh network slot without reading \texttt{this.network.timestamp}, whose precondition path caused reproducible proving failures on o1js~1.9.1. The benchmark activates the target Mina instance before compiling the contract so that the genesis and slot-duration constants folded into the circuit match the execution environment.
+
+Circuit C is the full-verification path. In addition to the commitment and expiry checks, it proves wallet-bound reporting-entity authorization. For signer public key $pk$, the authorized-set leaf is
+\begin{equation}
+L=\mathrm{Poseidon}(manufacturerId\|pk_x\|pk_{odd}),
+\label{eq:wallet_leaf}
+\end{equation}
+and the circuit proves knowledge of a Merkle authentication path $\pi$ such that
+\begin{equation}
+\mathrm{MerkleVerify}(L,\pi,R)=\mathrm{true},\qquad R=manufacturerRoot.
+\label{eq:merkle}
+\end{equation}
+The signer key is obtained inside the method using \texttt{this.sender.getAndRequireSignatureV2()}, while $R$ is read from the contract's own \texttt{manufacturerRoot} state with \texttt{getAndRequireEquals()}. Therefore, authorization requires both membership of the entity/wallet pair and possession of the corresponding private key. Updating $R$ is restricted to a signature-gated \texttt{updateManufacturerRoot} method; both an unauthorized root update and a manufacturer/wallet mismatch are rejected in the final functional regression suite (Section~\ref{sec:security-validation}).
+
+Circuit C additionally enforces replay protection through an on-chain nullifier, implemented as a \texttt{MerkleMap}-backed \texttt{nullifierRoot} state field. For a transaction with commitment $C$ and a per-transaction random nonce $\nu$, the nullifier is
+\begin{equation}
+\eta = \mathrm{Poseidon}(C \,\|\, \nu),
+\label{eq:nullifier}
+\end{equation}
+and the circuit proves that $\eta$ currently maps to an ``unspent'' leaf under \texttt{nullifierRoot}, then updates \texttt{nullifierRoot} to the root reflecting $\eta$ as ``spent.'' This was verified through a functional test in which the exact same proved transaction (identical commitment and nonce) is resubmitted and correctly rejected by the contract (Section~\ref{sec:security-validation}) -- This directly exercises replay of the same commitment and nonce.
+The wallet-bound Merkle verification in Eq.~\eqref{eq:merkle} requires one hash step per authentication-path level, so the authorized-entity component has $O(h_a)$ constraint complexity for configured authorization-tree height $h_a$. Circuit C also contains a \texttt{MerkleMap}-based nullifier update, whose witness path contributes its own fixed-height Merkle cost. Consequently, the measured A-to-C constraint increase is attributed to the \emph{combined full-verification layer} (wallet-bound authorization plus replay-state checking), not to Merkle authorization alone. The evaluated authorization tree fixes $h_a=8$, so no empirical Merkle-depth scaling curve is claimed.
+
+\begin{table}[t]
+\caption{Asymptotic Constraint Complexity of ZK-PharmaTrace Circuit Components}
+\label{tab:complexity}
+\centering
+\scriptsize
+\begin{tabular}{p{0.58\columnwidth} c}
+\hline
+\textbf{Component} & \textbf{Constraint Complexity} \\
+\hline
+Poseidon commitment check (Eq.~\ref{eq:commitment}) & $O(1)$ \\
+Slot-freshness comparator (Eq.~\ref{eq:expiry}) & $O(1)$ \\
+Expiry-date/slot binding (Eq.~\ref{eq:expiry_binding}) & $O(1)$ \\
+Wallet-bound authorization Merkle path (Eq.~\ref{eq:merkle}) & $O(h_a)$ \\
+Replay-nullifier MerkleMap witness/update & $O(h_n)$ \\
+\hline
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:complexity} separates the fixed-size commitment and expiry checks from the two Merkle-path components present in the full-verification method. The authorization tree uses a fixed height of 8 in the evaluated prototype, while the replay nullifier uses the implementation's fixed-height \texttt{MerkleMap}. The empirical counts in Table~\ref{tab:ablation_complexity} therefore characterize this specific configuration rather than a general depth-scaling law.
+
+The expiry path verifies both that the supplied slot lies after the current network slot and that the committed private expiry timestamp falls inside that slot interval. Wallet-bound Merkle authorization verifies that the encoded reporting entity and the transaction-signing public key form an approved pair without revealing the complete authorized set. The security of this authorization check depends on the underlying hash function's collision resistance, since the probability of an unauthorized reporting-entity identifier producing a valid Merkle path is bounded by the falsification probability of the tree's hash construction, which decreases with hash output length and path length~\cite{kuznetsov_merkle_2024}.
+
+Algorithm~\ref{alg:zkpharmatrace-verify} summarizes the full Circuit C path: nine-element commitment consistency, expiry consistency/freshness, wallet-bound Merkle authorization, and replay prevention. Proof generation is executed by the client-side o1js runtime. In the reported experiments, the proof-authorized account update is submitted to \texttt{Mina.LocalBlockchain}, which checks the proof against the contract verification key and required state/preconditions before applying the local state transition. The transaction-field witness values are not persisted as contract state.
+
+
+\begin{algorithm}[t]
+\caption{ZK-PharmaTrace Full-Verification Path (\texttt{PharmaTraceContract.verifyFull})}
+\label{alg:zkpharmatrace-verify}
+\footnotesize
+\begin{algorithmic}[1]
+\Require Commitment $C$, transaction witness, $expirySlot$, authorization/nullifier witnesses
+\Ensure \textsc{Valid} local state transition or rejection
+\State $C' \gets \mathrm{Poseidon}($
+\Statex \hspace{1.6em}$drugId,batchId,manufacturerId,expiryDate,quantity,$
+\Statex \hspace{1.6em}$nonce,ciphertextHash,cidDigest,D)$
+\If{$C' \neq C$} \State \Return \textsc{Invalid} \Comment{Commitment mismatch} \EndIf
+\State $s_{now} \gets \textsc{RequiredGlobalSlot}()$
+\If{$expirySlot \le s_{now}$} \State \Return \textsc{Invalid} \Comment{Expired/stale slot} \EndIf
+\If{$expiryDate \notin [g+expirySlot\Delta,\;g+(expirySlot+1)\Delta)$}
+    \State \Return \textsc{Invalid} \Comment{Date/slot mismatch}
+\EndIf
+\State $pk \gets \textsc{RequiredSenderSignatureV2}()$
+\State $L \gets \mathrm{Poseidon}(manufacturerId\|pk_x\|pk_{odd})$
+\State $R \gets \textsc{RequiredManufacturerRoot}()$
+\If{$\mathrm{MerkleVerify}(L,\pi,R)=\mathrm{false}$}
+    \State \Return \textsc{Invalid} \Comment{Unauthorized entity/wallet pair}
+\EndIf
+\State $\eta \gets \mathrm{Poseidon}(C\|nonce)$
+\If{$\eta$ is spent under \texttt{nullifierRoot}}
+    \State \Return \textsc{Invalid} \Comment{Replay}
+\EndIf
+\State Submit proof-authorized update; mark $\eta$ spent
+\State \Return \textsc{Valid}
+\end{algorithmic}
+\end{algorithm}
+
+
+The implementation workflow includes:
+\begin{enumerate}
+\item Smart-contract deployment and configuration on \texttt{Mina.LocalBlockchain} (locally simulated on-chain state transitions). \item Development of the \texttt{PharmaTraceContract} zkApp (A/B/C ablation methods, authorized-entity state, nullifier, and one-way production-mode lock).
+\item Encrypted IPFS storage integration (AES-256-GCM encryption, Pinata pinning).
+\item Experimental evaluation. \end{enumerate}
+
+\section{Experimental Evaluation}
+
+The ZK-PharmaTrace prototype was experimentally evaluated to assess the feasibility, computational overhead, and privacy-preserving capabilities of the proposed architecture. The evaluation focuses on the performance impact of zk-SNARK-based verification components, the integration of encrypted decentralized storage, and the complete end-to-end execution workflow.
+\subsection{Dataset Description}
+
+
+To extend the evaluation beyond a single geographic and pharmaceutical scenario, this study introduces a second ARCOS-derived dataset for cross-dataset characterization. The first dataset contains 1,889 oxycodone distribution transactions from Addison County, Vermont, while the second dataset contains 6,278 hydrocodone distribution transactions from West Virginia. The second run is used to test whether the qualitative A/B/C cost pattern replicates and to quantify any absolute-latency shift; because each dataset is measured in its own session, cross-run differences are not attributed causally to record content.
+
+
+\begin{table}[t]
+\caption{Multi-Dataset Characteristics}
+\label{tab:multi_dataset}
+\centering
+\begin{tabular}{llll}
+\hline
+Dataset & Drug & Location & Records\\
+\hline
+ARCOS-1 & Oxycodone & Vermont & 1,889\\
+ARCOS-2 & Hydrocodone & West Virginia & 6,278\\
+\hline
+\end{tabular}
+\end{table}
+
+
+The evaluation dataset was obtained from the publicly available Automation of Reports and Consolidated Orders System (ARCOS) database through the ARCOS Query Builder. A real-world sample of pharmaceutical distribution transactions was extracted by applying specific filters, including oxycodone-related transactions, buyer location in Addison County, Vermont (VT), and transactions recorded during 2016. The resulting dataset contains 1,889 transaction records, representing 7 reporting entities, 10 buyer entities, 88 unique National Drug Code (NDC) identifiers, and 50 distinct pharmaceutical products.
+
+
+\begin{table}[t]
+\caption{ARCOS Dataset Characteristics}
+\label{tab:arcos_dataset}
+\centering
+\begin{tabular}{lc}
+\hline
+\textbf{Attribute} & \textbf{Value} \\
+\hline
+Source & ARCOS Query Builder \\
+Location & Addison County, Vermont, USA \\
+Drug Type & Oxycodone \\
+Year & 2016 \\
+Transactions & 1,889 \\
+Reporting Entities & 7 \\
+Buyer Entities & 10 \\
+NDC Identifiers & 88 \\
+Pharmaceutical Products & 50 \\
+\hline
+\end{tabular}
+\end{table}
+
+The extracted ARCOS attributes summarized in Table~\ref{tab:arcos_dataset} include transaction identifiers, drug identifiers, reporter and buyer identifiers, transaction dates, and distribution quantities. These attributes were mapped into the ZK-PharmaTrace transaction model to support blockchain-based traceability and privacy-preserving verification. ARCOS does not contain manufacturer-reported batch identifiers or product-expiry dates. The implementation deterministically derives \texttt{batchId} from source fields, while expiry handling is benchmark-specific: the general mapping utility derives a historical transaction-date-plus-730-days value in Unix milliseconds, whereas the timed A/B/C and B0 harnesses use a synthetic future benchmark timestamp so that the valid freshness path can be measured. Therefore, the reported proving results must not be interpreted as measurements over manufacturer-reported expiry dates. The ARCOS records remain the source of the genuine distribution attributes used throughout the evaluation.
+
+For parity with Dataset 1, Table~\ref{tab:arcos_dataset_d2} reports the corresponding descriptive characteristics of the second ARCOS extract (hydrocodone, West Virginia), computed directly from the raw transaction records using the same procedure applied to Dataset 1.
+
+\begin{table}[t]
+\caption{ARCOS Dataset 2 Characteristics}
+\label{tab:arcos_dataset_d2}
+\centering
+\begin{tabular}{lc}
+\hline
+\textbf{Attribute} & \textbf{Value} \\
+\hline
+Source & ARCOS Query Builder \\
+Location & West Virginia, USA \\
+Drug Type & Hydrocodone \\
+Year & 2016 \\
+Transactions & 6,278 \\
+Reporting Entities & 18 \\
+Buyer Entities & 49 \\
+NDC Identifiers & 159 \\
+\hline
+\end{tabular}
+\end{table}
+
+Dataset 2 spans a substantially larger and more distributed reporting network than Dataset 1 -- 18 reporting entities and 49 buyer entities versus 7 and 10, respectively, and nearly twice the number of distinct NDC identifiers (159 vs.\ 88) -- consistent with West Virginia's larger transaction volume (6,278 vs.\ 1,889 records). A cross-dataset check confirms that Dataset 1 and Dataset 2 are independent extracts: no buyer DEA number or NDC identifier is shared between the two samples, and only a single reporter DEA number appears in both, consistent with a national distributor reporting to multiple states rather than any duplication between the two evaluation samples.
+
+The selected ARCOS transaction sample was mapped into anonymized ZK-PharmaTrace supply-chain events and used exclusively for system validation, performance evaluation, and functional adversarial analysis. No machine-learning training or predictive analysis was performed.
+
+\subsection{Experimental Environment}
+
+
+For the zk-SNARK evaluation, each circuit configuration was executed for 20 independent repetitions. Because runtime measurements are samples from a repeatable execution process rather than a finite statistical population, dispersion is summarized using the interquartile range (IQR) and, where standard deviation is mentioned, the sample standard deviation with denominator $n-1$. Figures~\ref{fig:zksnark_performance} and~\ref{fig:zksnark_performance_d2} show median latency with error bars denoting the interquartile range (IQR), consistent with the IQR values reported in Tables~\ref{tab:zksnark_performance} and~\ref{tab:zksnark_performance_d2}. Pairwise configuration differences are tested using two-sided Mann--Whitney U tests with Holm--Bonferroni correction. Cross-dataset comparisons additionally include a Welch TOST sensitivity analysis using $\pm5\%$ of the pooled mean as a practical sensitivity threshold rather than a formally pre-specified equivalence bound derived from a domain requirement; it is used only as a sensitivity check. Passing both one-sided tests is interpreted as evidence of equivalence under that chosen margin, while failure is treated as inconclusive rather than as evidence of difference. End-to-end evaluation uses complete 5/5 runs for both datasets on \texttt{Mina.LocalBlockchain}.
+
+\label{sec:experimental-environment}
+
+\subsubsection{Trial Sampling and Execution Order}
+\label{sec:trial-sampling}
+For the standalone A/B/C benchmark, \texttt{loadTransactionSource(\{count: 50\})} deliberately limits the source pool to the first 50 parsed ARCOS records from the selected dataset; the full 1,889- and 6,278-record extracts are used for dataset characterization, not as 60 distinct timed inputs. The authorized reporting-entity set is built from this fixed 50-record source pool, and the timed schedule cycles through the eligible records within that pool. Each of the 60 timed transactions (20 repetitions $\times$ three configurations) then drew its record deterministically using \texttt{eligibleRecords[idx \% eligibleRecords.length]}, where \texttt{idx} is the transaction's position in the full execution sequence -- not a fixed record resubmitted with a fresh nonce, and not an independent random draw per trial. Configurations A, B, and C were interleaved via an unseeded Fisher--Yates shuffle (\texttt{Math.random()}, no fixed seed) applied to the 60 timed transactions, preceded by one fixed A$\to$B$\to$C warm-up triplet (3 untimed transactions, excluded from all reported statistics) that absorbs the WebAssembly/JIT initialization overhead discussed above. Because record assignment follows the shuffled sequence position rather than a per-configuration counter, a given configuration's $k$-th timed trial does not in general use the same underlying record as another configuration's $k$-th timed trial; the three 20-trial samples are therefore \emph{independent} rather than record-paired, which is why the two-sided Mann--Whitney U test (Section~\ref{sec:ablation-study}) rather than a paired test such as Wilcoxon signed-rank is the statistically appropriate choice already used throughout this paper. The randomized interleaving does, however, distribute each configuration's timed trials across the full measurement session rather than concentrating them in one contiguous block, which mitigates (without eliminating) monotonic session-level drift such as thermal throttling. Because the shuffle is unseeded, the exact trial order is not bit-for-bit reproducible across independent runs; the reproducible elements of the protocol are the warm-up count, the interleaving strategy, and the deterministic round-robin record-cycling rule.
+
+The experiments were conducted on an HP 250 G7 Notebook PC running Windows 11 Pro 64-bit (Build 10.0.26200), equipped with an Intel Core i5-8265U CPU @ 1.60~GHz (8 logical processors) and 16~GB (16,384~MB) RAM. This is confirmed to be the same machine used for the revised on-chain measurements reported throughout this paper. Sustained thermal throttling and one system-sleep-induced outlier were observed and diagnosed during this measurement campaign (see Section~\ref{sec:limitations}). The implementation environment includes Node.js~v22.23.1, o1js~v1.9.1, Mina zkApps, AES-256-GCM encryption, and Pinata-based IPFS storage. For the final expiry-consistency implementation, the target \texttt{Mina.LocalBlockchain} instance is created and activated before \texttt{PharmaTraceContract.compile()}, ensuring that the genesis timestamp and slot-duration constants embedded during compilation match the execution instance.
+
+All zk-SNARK experiments were executed under identical compilation and proving conditions to ensure consistent comparison between different ZK-PharmaTrace Circuit configurations.
+
+Due to the computational cost of zk-SNARK proof generation (approximately 20--37 seconds for the isolated \texttt{txn.prove()} interval in the final measurements), each circuit configuration was evaluated using 20 independent executions ($n=20$), enabling the formal Mann--Whitney significance testing reported in Section~\ref{sec:ablation-study} in addition to descriptive statistics. Transaction construction and local sign/send are timed separately and are excluded from the standalone proof-generation metric.
+
+A fixed A$\to$B$\to$C warm-up triplet precedes the 60 timed transactions (Section~\ref{sec:trial-sampling}), so first-execution WebAssembly initialization, JIT compilation, and memory-allocation overhead are excluded from the reported samples by design rather than merely diluted by aggregation. The residual variability in proof generation time (Tables~\ref{tab:zksnark_performance} and~\ref{tab:end_to_end}) is therefore attributed primarily to session-level effects such as thermal throttling (Section~\ref{sec:limitations}) rather than to first-execution overhead. Median values are still reported as the primary performance indicator throughout this evaluation, as they remain less sensitive than the mean to any residual outliers from these session-level effects.
+
+\subsection{Encryption Performance Evaluation}
+
+Prior to zk-SNARK circuit evaluation, the AES-256-GCM encryption layer was benchmarked on real ARCOS transaction records at three batch sizes (100, 500, and 1,000 records) to assess the computational cost of protecting pharmaceutical payloads before off-chain storage. These batch sizes are intended to characterize per-record encryption cost rather than to demonstrate scalability at production volume; evaluation at larger batch sizes (e.g., 5,000--10,000 records) is left for future work.
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\linewidth]{Fig3.png}
+\caption{AES-256-GCM median encryption latency for both ARCOS-derived datasets across batch sizes of 100--1,000 records.}
+\label{fig:aes_scalability}
+\end{figure}
+
+\begin{table}[t]
+\caption{AES-256-GCM Encryption Performance on Real ARCOS Data -- Dataset 1 (median, ms)}
+\label{tab:encryption_performance}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2pt}
+\begin{tabular}{l c c c c c}
+\hline
+\textbf{Records} & \textbf{Enc.(ms)} & \textbf{Dec.(ms)} & \textbf{Ciphertext(KB)} & \textbf{Overhead(\%)} & \textbf{Throughput(KB/s)} \\
+\hline
+100 & 2.052 & 1.305 & 28.71 & 10.53 & 13,991\\
+500 & 7.507 & 4.006 & 144.17 & 10.48 & 19,205\\
+1000 & 10.061 & 5.800 & 288.45 & 10.47 & 28,670\\
+\hline
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:encryption_performance} reports the final Dataset 1 medians. Encryption latency rises from 2.052~ms at 100 records to 10.061~ms at 1,000 records, while ciphertext overhead remains stable at approximately 10.5\%. Median encryption throughput increases empirically from approximately 13,991~KB/s to 28,670~KB/s across the tested batch sizes. Because the implementation creates a fresh IV and a new AES-GCM cipher instance for each record, the experiment does not attribute this throughput trend to amortization of a single batch-level cipher initialization. These costs remain negligible relative to zk-SNARK proof generation.
+
+\begin{table}[t]
+\caption{AES-256-GCM Encryption Performance on Real ARCOS Data -- Dataset 2 (median, ms)}
+\label{tab:encryption_performance_d2}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2pt}
+\begin{tabular}{l c c c c}
+\hline
+\textbf{Records} & \textbf{Enc.(ms)} & \textbf{Dec.(ms)} & \textbf{Ciphertext(KB)} & \textbf{Overhead(\%)} \\
+\hline
+100 & 3.604 & 2.321 & 29.05 & 10.39\\
+500 & 17.851 & 9.139 & 144.59 & 10.44\\
+1000 & 21.477 & 13.454 & 289.30 & 10.44\\
+\hline
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:encryption_performance_d2} shows the same qualitative behavior on Dataset 2: overhead remains 10.39--10.44\%, and median encryption/decryption times remain in the low-millisecond range. The close overhead percentages across both datasets are consistent with fixed AES-GCM per-record metadata rather than dataset-specific payload effects.
+
+
+\subsection{IPFS Storage Performance Evaluation}
+\label{sec:ipfs}
+In addition to the end-to-end latency breakdown in Table~\ref{tab:end_to_end}, IPFS upload and retrieval were benchmarked independently at two nominal batch sizes (100 and 500 records) in separate sessions associated with each dataset. The standalone IPFS harness does not serialize ARCOS records for this experiment: \texttt{makeEncryptedBlob(count)} encrypts a synthetic plaintext of exactly \texttt{count*200} bytes and appends the 12-byte IV and 16-byte GCM authentication tag. Thus, the D1 and D2 IPFS rows use the same payload-size construction; differences between the two dataset-labelled runs characterize Pinata/gateway and session variability, not record-content effects. For a given nominal size, the standalone harness reuses the same encrypted blob across its three repetitions, so content addressing yields the same CID in the archived runs; retrieval timings may therefore also reflect gateway/cache state and should not be interpreted as uncached-object latency. This isolates remote storage latency from the separately measured AES-256-GCM benchmark (Tables~\ref{tab:encryption_performance} and~\ref{tab:encryption_performance_d2}) and from the end-to-end pipeline (Tables~\ref{tab:end_to_end} and~\ref{tab:end_to_end_d2}), where a real per-record ciphertext and CID are used. This standalone IPFS test was not extended to 1,000 records; larger-payload benchmarking is left for future work. Results are summarized in Table~\ref{tab:ipfs_performance}.
+
+\begin{table}[t]
+\caption{IPFS (Pinata) Upload/Retrieval Performance on Encrypted Benchmark Payloads (median, ms)}
+\label{tab:ipfs_performance}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{l c c c c}
+\hline
+\textbf{Records} & \textbf{D1 Upload} & \textbf{D1 Retrieval} & \textbf{D2 Upload} & \textbf{D2 Retrieval} \\
+\hline
+100 & 927.8 & 6653.1 & 1431.1 & 5418.3 \\
+500 & 1157.1 & 7379.2 & 1390.0 & 4405.3 \\
+\hline
+\end{tabular}
+\end{table}
+
+Retrieval latency exceeds upload latency in all four final configurations, by 7.17$\times$ and 6.38$\times$ for Dataset 1, and 3.79$\times$ and 3.17$\times$ for Dataset 2. Scaling remains non-monotonic across the two payload sizes and measurement sessions: the Dataset~1-labelled retrieval run increases from 6653.1 to 7379.2~ms (+10.9\%), whereas the Dataset~2-labelled run decreases from 5418.3 to 4405.3~ms (-18.7\%) despite the larger synthetic payload. Because both runs use the same payload-size construction rather than dataset-specific serialized records, these differences support interpreting IPFS/Pinata latency primarily as remote I/O, gateway, and session variability rather than a deterministic function of either ZK-PharmaTrace computation or ARCOS record content.
+
+This distributed-systems behavior differs from local proof generation: IPFS/Pinata calls are exposed to gateway queueing, connection reuse, and network conditions outside the client's control, whereas zk-SNARK proving is local and compute-bound. Production deployments should therefore address the two latency sources differently, using proof parallelization or hardware acceleration for proving and multi-gateway redundancy, request pipelining, or self-hosted pinning for storage access.
+
+
+\FloatBarrier
+\subsection{Ablation Study of zk-SNARK Circuit Components}
+\label{sec:ablation-study}
+
+To analyze the computational impact of individual privacy and authorization components, an ablation study was conducted using three ZK-PharmaTrace Circuit configurations. Each configuration introduces additional verification logic while maintaining the same underlying transaction structure.
+
+The evaluated configurations are:
+\begin{itemize}
+\item \textbf{Configuration A (Commitment Only):} A baseline circuit that verifies the correctness of the transaction commitment using Poseidon hashing.
+\item \textbf{Configuration B (Commitment + Expiry Consistency/Freshness):} Extends Configuration A by binding the committed expiry timestamp to its derived global slot and checking that the slot lies in the future.
+\item \textbf{Configuration C (Full Verification):} Extends Configuration B with wallet-bound reporting-entity Merkle authorization and MerkleMap-backed replay/nullifier state checking.
+\end{itemize}
+
+Each configuration was evaluated independently under identical circuit compilation and proving conditions. Figure~\ref{fig:zksnark_performance} plots the final Dataset 1 medians with IQR error bars.
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\linewidth]{Fig4.png}
+\caption{Isolated \texttt{txn.prove()} latency across ZK-PharmaTrace circuit configurations (Dataset 1; points denote medians, error bars denote IQR, $n=20$).}
+\label{fig:zksnark_performance}
+\end{figure}
+
+\begin{table}[t]
+\caption{Ablation Study of Compiler-Reported Circuit Rows (\texttt{PharmaTraceContract} on \texttt{Mina.LocalBlockchain})}
+\label{tab:ablation_complexity}
+\centering
+\footnotesize
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{l l c}
+\hline
+\textbf{Circuit} & \textbf{Description} & \textbf{Compiler-Reported Rows}\\
+\hline
+A & Commitment Only & 439\\
+B & Commitment + Expiry Consistency/Freshness & 469\\
+C & Full Verification: Wallet-Bound Authorization + Replay & 10,932\\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+The final compiler-reported row counts are 439, 469, and 10,932. Configuration B adds 30 rows (6.83\%) over A. Circuit C contains the combined wallet-bound authorization and replay/nullifier path and increases the row count to 24.90$\times$ Circuit A (2,390.2\% above A).
+
+\begin{table}[t]
+\caption{SmartContract zk-SNARK Performance -- Dataset 1 / Vermont (median [IQR], n=20)}
+\label{tab:zksnark_performance}
+\centering
+\scriptsize
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{l c c c}
+\hline
+\textbf{Circuit} & \textbf{Contract Compile/Session (s)} & \textbf{Median [IQR] (ms)} & \textbf{Valid} \\
+\hline
+A & 64.97 & 20012.2 [19848.6, 20584.1] & 20/20\\
+B & 64.97 & 19982.9 [19611.1, 20461.2] & 20/20\\
+C & 64.97 & 34822.1 [34215.6, 35264.4] & 20/20\\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+The reported compile time is the one-time \texttt{PharmaTraceContract} compilation cost for the benchmark session, not a per-circuit cost; because all three ablation methods (A/B/C) are entry points on the same compiled contract, this value is identical across rows by construction and should not be read as evidence that circuit compilation is independent of circuit size.
+
+All three configurations produced valid proofs in all 20 Dataset~1 repetitions. The isolated \texttt{txn.prove()} median is 20012.2~ms for A, 19982.9~ms for B, and 34822.1~ms for C. The A-to-C increase is 1.740$\times$ (74.0\%) despite the 24.90$\times$ row-count increase.
+
+A two-sided Mann--Whitney U test ($\alpha=0.05$) was applied pairwise, with Holm--Bonferroni correction across the three comparisons within each dataset.
+\begin{table}[t]
+\caption{Statistical Significance of Pairwise Circuit Comparisons -- Dataset 1/Vermont (Mann--Whitney U, two-sided, Holm--Bonferroni corrected, n=20 per group)}
+\label{tab:mannwhitney}
+\centering
+\scriptsize
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{l c c c c c}
+\hline
+\textbf{Comparison} & $U$ & raw $p$ & Holm $p$ & Sig.? & Cliff's $\delta$ \\
+\hline
+A vs B & 228 & 0.4570 & 0.4570 & No & 0.140 (negligible) \\
+B vs C & 0 & $6.81\times10^{-8}$ & $2.04\times10^{-7}$ & Yes & -1.000 (large) \\
+A vs C & 0 & $6.81\times10^{-8}$ & $2.04\times10^{-7}$ & Yes & -1.000 (large) \\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+Circuit A and Circuit B are not statistically distinguishable on Dataset~1 (Holm $p=0.4570$; Cliff's $\delta=0.140$, negligible effect), while Circuit C is significantly slower than both A and B (Holm $p=2.04\times10^{-7}$; $|\delta|=1.000$). Using sample standard deviations, Dataset~1 coefficients of variation are 3.87\% (A), 3.63\% (B), and 3.26\% (C).
+
+The identical protocol was repeated on Dataset 2. Figure~\ref{fig:zksnark_performance_d2} uses the corrected latest Dataset 2 results.
+\begin{table}[t]
+\caption{SmartContract zk-SNARK Performance -- Dataset 2 / West Virginia (median [IQR], n=20)}
+\label{tab:zksnark_performance_d2}
+\centering
+\scriptsize
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{l c c c}
+\hline
+\textbf{Circuit} & \textbf{Contract Compile/Session (s)} & \textbf{Median [IQR] (ms)} & \textbf{Valid} \\
+\hline
+A & 69.90 & 20103.4 [19834.3, 20653.4] & 20/20\\
+B & 69.90 & 20311.8 [19819.9, 20929.2] & 20/20\\
+C & 69.90 & 34980.5 [34570.7, 35328.8] & 20/20\\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\linewidth]{Fig5.png}
+\caption{Isolated \texttt{txn.prove()} latency across ZK-PharmaTrace circuit configurations (Dataset 2; points denote medians, error bars denote IQR, $n=20$).}
+\label{fig:zksnark_performance_d2}
+\end{figure}
+
+\begin{table}[t]
+\caption{Statistical Significance of Pairwise Circuit Comparisons -- Dataset 2/West Virginia (Mann--Whitney U, two-sided, Holm--Bonferroni corrected, n=20 per group)}
+\label{tab:mannwhitney_d2}
+\centering
+\scriptsize
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{l c c c c c}
+\hline
+\textbf{Comparison} & $U$ & raw $p$ & Holm $p$ & Sig.? & Cliff's $\delta$ \\
+\hline
+A vs B & 169 & 0.4094 & 0.4094 & No & -0.155 (small) \\
+B vs C & 0 & $6.81\times10^{-8}$ & $2.04\times10^{-7}$ & Yes & -1.000 (large) \\
+A vs C & 0 & $6.81\times10^{-8}$ & $2.04\times10^{-7}$ & Yes & -1.000 (large) \\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+All 60 Dataset~2 proofs verify successfully. The median ordering is $A<B<C$ on Dataset~2, while Dataset~1 has $B<A<C$; in both runs the A/B difference is not statistically significant. Dataset~2 A versus B gives Holm $p=0.4094$ with a small effect ($\delta=-0.155$), while C is significantly slower than both. Using sample standard deviations, Dataset~2 coefficients of variation are 4.92\% (A), 8.44\% (B), and 5.23\% (C).
+
+\subsection{Same-Circuit Cross-Dataset Comparison}
+\label{sec:cross-dataset-comparison}
+
+To test whether the same circuit changes materially across transaction sources, each Vermont sample distribution was compared directly with its West Virginia counterpart using two-sided Mann--Whitney tests and Holm--Bonferroni correction across A, B, and C.
+
+\begin{table}[t]
+\caption{Same-Circuit Comparison Across Dataset Measurement Runs (medians in ms; Vermont vs. West Virginia; Mann--Whitney U with Holm correction; $n=20$/group)}
+\label{tab:cross_dataset}
+\centering
+\scriptsize
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{l c c c c c}
+\hline
+\textbf{Circuit} & \textbf{VT median} & \textbf{WV median} & $U$ & Holm $p$ & Cliff's $\delta$ \\
+\hline
+A & 20012.2 & 20103.4 & 201 & 0.9892 & 0.005 \\
+B & 19982.9 & 20311.8 & 147 & 0.4667 & -0.265 \\
+C & 34822.1 & 34980.5 & 160 & 0.5706 & -0.200 \\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+None of the three same-circuit comparisons between the Vermont and West Virginia measurement runs is statistically significant after Holm correction: A ($U=201$, Holm $p=0.9892$, $\delta=0.005$), B ($U=147$, Holm $p=0.4667$, $\delta=-0.265$), and C ($U=160$, Holm $p=0.5706$, $\delta=-0.200$). Relative to Vermont, West Virginia medians are 91.2~ms higher for A (+0.46\%), 328.9~ms higher for B (+1.65\%), and 158.4~ms higher for C (+0.45\%). A Welch TOST sensitivity analysis using a $\pm5\%$ margin of the pooled mean establishes equivalence for Circuits A and C (TOST $p=0.0005$ and $0.0122$); Circuit B remains inconclusive under this margin (TOST $p=0.2206$). Because dataset identity is still confounded with measurement session, these results are interpreted as evidence that the qualitative $A\approx B\ll C$ pattern replicates across runs, not as a causal demonstration that pharmaceutical record source has no effect.
+
+For context, published Groth16/Circom-snarkjs benchmarks report proof generation times in the sub-second range (832--1147~ms) for circuits with 1--11 R1CS constraints, with witness generation averaging 57.6~$\pm$~12.1~ms and verification stabilizing between 741--884~ms~\cite{kuznetsov_groth16_2026}. The substantially higher isolated \texttt{txn.prove()} latency observed in ZK-PharmaTrace (approximately 20--35~s for 439--10,932 compiler-reported rows) reflects a fundamentally different recursive proving architecture. A systematic head-to-head benchmark using an equivalent circuit across Mina, Circom-snarkjs, and Halo2 is left for future work.
+
+\FloatBarrier
+\subsection{End-to-End Pipeline Timing Evaluation}
+Both datasets were measured through the complete benchmark pipeline using a locally deployed \texttt{PharmaTraceContract} on \texttt{Mina.LocalBlockchain}, with five successful repetitions each. The workflow includes AES-256-GCM encryption, IPFS upload/retrieval, commitment/witness preparation, Mina transaction construction plus Circuit C proving, and local sign/send. These integration measurements are reported as stage-timing characterization; they are not used as the isolated prover-latency metric reported for A/B/C.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\linewidth]{Fig6.png}
+\caption{Pipeline timing composition for both datasets. Percentages are mean per-trial component shares; the integration-stage ``Tx construction + proof'' interval includes \texttt{Mina.transaction(...)} construction and \texttt{txn.prove()}, while isolated prover latency is reported separately in the A/B/C ablation.}
+\label{fig:end_to_end_latency}
+\end{figure}
+
+\begin{table}[t]
+\caption{End-to-End ZK-PharmaTrace Workflow Evaluation -- Dataset 1 / Vermont (median, n=5)}
+\label{tab:end_to_end}
+\centering
+\scriptsize
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{l c c}
+\hline
+\textbf{Component} & \textbf{Median Time (ms)} & \textbf{Mean Per-Trial Share (\%)}\\
+\hline
+AES-256-GCM Encryption & 0.4 & $<0.01$\\
+IPFS Upload & 1382.7 & 3.03\\
+IPFS Retrieval & 6835.8 & 15.56\\
+Commitment/Witness Prep. & 11.2 & 0.02\\
+Tx Construction + Proof\textsuperscript{b} & 34806.7 & 74.51\\
+Local Submission (Sign+Send)\textsuperscript{a} & 3181.9 & 6.87\\
+Total Latency & 46297.0 & 100.00\\
+\hline
+\end{tabular}%
+}
+\vspace{2pt}
+\begin{minipage}{0.98\columnwidth}
+\footnotesize
+\textsuperscript{a}Measured on \texttt{Mina.LocalBlockchain}; it does not include Devnet/Mainnet propagation, inclusion, or confirmation latency.\\
+\textsuperscript{b}The integration timer starts before \texttt{Mina.transaction(...)} construction and ends after \texttt{txn.prove()}; unlike the standalone A/B/C metric, this row is not an isolated prover-only measurement. Percentage values are arithmetic means of per-trial component shares.
+\end{minipage}
+\end{table}
+
+The combined transaction-construction-plus-proof stage dominates Dataset~1 at a mean per-trial share of 74.51\%, followed by IPFS retrieval (15.56\%), local submission (6.87\%), and IPFS upload (3.03\%). Its five measurements have a sample-SD CV of approximately 0.66\%. The stage medians are computed independently and therefore need not sum exactly to the median of the five total latencies.
+
+\begin{table}[t]
+\caption{End-to-End ZK-PharmaTrace Workflow Evaluation -- Dataset 2 / West Virginia (median, n=5)}
+\label{tab:end_to_end_d2}
+\centering
+\scriptsize
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{l c c}
+\hline
+\textbf{Component} & \textbf{Median Time (ms)} & \textbf{Mean Per-Trial Share (\%)}\\
+\hline
+AES-256-GCM Encryption & 0.3 & $<0.01$\\
+IPFS Upload & 1326.5 & 3.05\\
+IPFS Retrieval & 6000.5 & 12.21\\
+Commitment/Witness Prep. & 11.7 & 0.03\\
+Tx Construction + Proof\textsuperscript{b} & 35323.9 & 77.62\\
+Local Submission (Sign+Send)\textsuperscript{a} & 3302.9 & 7.09\\
+Total Latency & 45190.1 & 100.00\\
+\hline
+\end{tabular}%
+}
+\vspace{2pt}
+\begin{minipage}{0.98\columnwidth}
+\footnotesize
+\textsuperscript{a}Measured on \texttt{Mina.LocalBlockchain}; it does not include Devnet/Mainnet propagation, inclusion, or confirmation latency.\\
+\textsuperscript{b}The integration timer starts before \texttt{Mina.transaction(...)} construction and ends after \texttt{txn.prove()}; unlike the standalone A/B/C metric, this row is not an isolated prover-only measurement. Percentage values are arithmetic means of per-trial component shares.
+\end{minipage}
+\end{table}
+
+Dataset~2 shows the same stage ordering: transaction construction plus proving contributes 77.62\% of mean per-trial latency, IPFS retrieval 12.21\%, local submission 7.09\%, and IPFS upload 3.05\%. The combined construction-plus-proof stage has a sample-SD CV of approximately 0.85\%. Median total latency is 46297.0~ms on Dataset~1 and 45190.1~ms on Dataset~2, a difference of approximately 2.39\%; the corresponding construction-plus-proof medians differ by 1.49\%. In all ten final end-to-end runs, the retrieved ciphertext digest matched the uploaded ciphertext and the decrypted \texttt{TraceRecordV1} proof-relevant fields matched the private witness values used for the corresponding proof.
+
+\FloatBarrier
+\subsection{Functional Adversarial Validation}
+\label{sec:security-validation}
+
+After the final wallet-binding, expiry-consistency, replay, and end-to-end schema changes, the implementation was subjected to a 12-scenario functional adversarial regression suite on each ARCOS dataset. Each scenario is executed once per dataset, yielding 24 scenario executions in total. Dataset~1 (Vermont) passes 12/12 and Dataset~2 (West Virginia) passes 12/12: every malicious transaction is rejected as expected, or authenticated decryption fails securely for the AES-GCM failure cases. These checks validate the exercised implementation paths; they do not constitute a formal security proof, fuzzing campaign, repeated-trial adversarial study, or production penetration test. The contract-level regression scenarios run on \texttt{Mina.LocalBlockchain} with \texttt{proofsEnabled:false} to exercise contract state, precondition, authorization, replay, and rejection logic without turning the suite into a proving-time benchmark; the Wrong Verification Key scenario separately constructs and verifies a real proof against a mismatched verification key.
+
+\begin{table*}[t]
+\caption{Final Functional Adversarial Regression Results -- Both ARCOS Datasets}
+\label{tab:security_validation}
+\centering
+\scriptsize
+\begin{tabular}{p{2.7cm} p{3.35cm} p{4.2cm} p{2.25cm} p{1.05cm} p{1.05cm}}
+\hline
+\textbf{Attack Scenario} & \textbf{Defense Mechanism} & \textbf{Observed Result} & \textbf{Security Property} & \textbf{D1} & \textbf{D2} \\
+\hline
+Wrong Verification Key & Verification-key binding & Structurally mismatched proof/key verification returns false & Proof validity & PASS & PASS \\
+Tampered Commitment & Poseidon commitment equality & Altered commitment is rejected & Integrity & PASS & PASS \\
+Past / Stale Expiry Slot & Expiry date/slot consistency + slot freshness & Past derived expiry slot is rejected & Expiry consistency/freshness & PASS & PASS \\
+Unauthorized Manufacturer & Wallet-bound Merkle membership & Out-of-set entity/witness is rejected & Authorization & PASS & PASS \\
+Unauthorized Root Update & Owner signature requirement & Non-owner root update is rejected & Governance & PASS & PASS \\
+Manufacturer / Wallet Mismatch & Entity--signer leaf binding & Authorized entity with a different signing wallet is rejected & Identity binding & PASS & PASS \\
+Replay (Double-Spend) & MerkleMap nullifier & Exact commitment+nonce resubmission is rejected & Replay protection & PASS & PASS \\
+Stale Witness & Nullifier-root state consistency & Witness against an outdated root is rejected & State consistency & PASS & PASS \\
+CID / Ciphertext Substitution & Commitment binding of ciphertextHash/cidDigest & Substituted payload references are rejected & Payload integrity & PASS & PASS \\
+Wrong Encryption Key & AES-256-GCM authentication & Decryption fails securely & Confidentiality & PASS & PASS \\
+Wrong Authentication Tag & AES-256-GCM authentication tag & Modified tag causes authenticated-decryption failure & Ciphertext integrity & PASS & PASS \\
+Integer Boundary (UInt64 Overflow) & UInt64 range check & $2^{64}$ input is rejected rather than wrapped & Input safety & PASS & PASS \\
+\hline
+\multicolumn{4}{r}{\textbf{Per-dataset total}} & \textbf{12/12} & \textbf{12/12} \\
+\hline
+\end{tabular}
+\end{table*}
+
+The suite spans distinct layers of the final architecture: proof validity and commitment integrity, expiry consistency/freshness, wallet-bound reporting-entity authorization, root governance, replay/state consistency, off-chain payload-reference binding, authenticated encryption, and integer-boundary handling. The manufacturer/wallet mismatch case specifically exercises the final authorization change by combining an authorized \texttt{manufacturerId} and valid entity witness with a different signing wallet; the transaction is rejected as required.
+
+\section{Results and Discussion}
+The final experimental results demonstrate that ZK-PharmaTrace successfully integrates privacy-preserving verification with encrypted decentralized storage for pharmaceutical supply-chain scenarios.
+
+\subsection{Impact of Additional Verification Components}
+The final \texttt{Mina.LocalBlockchain} SmartContract measurements contain 439, 469, and 10,932 compiler-reported rows for Circuits A, B, and C, respectively. Circuit B adds 30 rows (6.83\%) relative to A because it includes both slot freshness and the final date/slot consistency relation. Circuit C increases the count by 2,230.9\% relative to B and 2,390.2\% relative to A, corresponding to a 24.90$\times$ A-to-C increase. This A-to-C jump reflects the combined wallet-bound authorization and MerkleMap replay/nullifier logic in the full-verification path; it is not attributed to the authorization Merkle path alone.
+
+\subsection{Performance and Privacy Trade-off}
+The full-verification logic produces a statistically detectable latency cost for Circuit C, but the growth is highly disproportionate to the compiler-reported row increase. Relative to Circuit A, isolated median \texttt{txn.prove()} latency rises by 74.0\% in Vermont and 74.0\% in West Virginia, while compiler-reported rows rise by 2,390.2\%. Thus a 24.90$\times$ increase in compiler-reported rows produces only a 1.740$\times$ median-latency increase in both datasets. Circuit A and B are not significantly different in either run (Holm $p=0.4570$ Vermont; $p=0.4094$ West Virginia), while Circuit C is significantly slower than both A and B in both runs (Holm $p=2.04\times10^{-7}$, $|\delta|=1.000$).
+
+The appropriate conclusion is therefore \emph{disproportionate scaling}, not independence: adding expiry-date/slot consistency and freshness to the commitment path produces no statistically detectable latency penalty in these measurements, whereas the combined wallet-bound authorization and replay/nullifier layer has a real but much smaller latency multiplier than its row-count multiplier.
+
+\subsection{End-to-End Performance Analysis}
+The final pipeline-timing runs complete successfully in all five trials for each dataset. Dataset~1/Vermont has a median total latency of 46297.0~ms and Dataset~2/West Virginia 45190.1~ms. The integration harness's combined transaction-construction-plus-proof stage remains dominant (74.51\% and 77.62\% mean per-trial share), while IPFS retrieval is the second-largest component (6835.8~ms and 6000.5~ms median). Every final end-to-end run also passes both retrieval-ciphertext-integrity and decrypted-record/witness-equality checks, confirming that the proof-relevant fields encrypted in \texttt{TraceRecordV1} are the same values supplied to the private witness. Because the integration-stage timer includes transaction construction as well as \texttt{txn.prove()}, isolated prover comparisons use the standalone A/B/C measurements instead.
+
+\subsection{Implementation-Level ZK Proving Premium Relative to Direct Verification}
+\label{sec:zk-premium}
+The final non-private baseline (B0) uses the same nine-field Poseidon commitment predicate as Circuit A but discloses the underlying transaction fields to the verifier rather than proving them in zero knowledge. In the baseline files, the verifier receives \texttt{drugId}, \texttt{batchId}, \texttt{manufacturerId}, \texttt{expiryDate}, \texttt{quantity}, and \texttt{nonce} in the clear, while the same commitment also binds the ciphertext hash and CID digest.
+
+\begin{table}[t]
+\caption{Non-Private Baseline (B0) vs. Circuit A on \texttt{Mina.LocalBlockchain} (n=20 each)}
+\label{tab:b0_comparison}
+\centering
+\scriptsize
+\begin{tabular}{@{}p{0.49\columnwidth} c c@{}}
+\hline
+\textbf{Metric} & \textbf{D1 (VT)} & \textbf{D2 (WV)}\\
+\hline
+B0 disclosure (mean $\pm$ sample SD, ms) & 0.0073 $\pm$ 0.0092 & 0.0067 $\pm$ 0.0086\\
+B0 verification (mean $\pm$ sample SD, ms) & 4.8398 $\pm$ 0.4855 & 5.0143 $\pm$ 0.6904\\
+B0 total (median of per-trial sums, ms)\textsuperscript{a} & 4.6791 & 4.7453\\
+Circuit A isolated proof generation (median, ms) & 20012.2 & 20103.4\\
+ZK proving-latency premium\textsuperscript{b} & $\sim$4,277$\times$ & $\sim$4,237$\times$\\
+Valid & 20/20 & 20/20\\
+\hline
+\end{tabular}
+\vspace{2pt}
+\begin{minipage}{0.98\columnwidth}
+\footnotesize
+\textsuperscript{a}Computed as the median, across the 20 trials, of each trial's disclosure+verification sum; it is not the sum of independently computed component medians.\\
+\textsuperscript{b}Circuit A isolated \texttt{txn.prove()} median divided by the B0 total median.
+\end{minipage}
+\end{table}
+
+Relative to direct plaintext disclosure-and-recomputation of the same nine-field commitment predicate, Circuit~A's isolated zk-SNARK proving latency is approximately 4,277$\times$ higher on Dataset~1 and 4,237$\times$ higher on Dataset~2, about 3.6 orders of magnitude. The direct baseline completes in about 5~ms, whereas Circuit~A's isolated \texttt{txn.prove()} median is about 20.0~s and 20.1~s, respectively. This ratio is an implementation-level ZK proving-latency premium in the evaluated o1js SmartContract environment; it must not be interpreted as a decomposition of the pure cryptographic ``cost of privacy.'' In particular, the separate trivial-SmartContract experiment in Section~\ref{sec:proof-floor} already consumes 97.7--98.1\% of the Circuit~A median, showing that most of the observed latency is shared proving/scaffolding floor rather than application-specific commitment logic alone. Circuit~A nevertheless provides the additional privacy property that consistency with the public commitment is proven without disclosing the private transaction fields.
+
+\subsection{Cross-Dataset Pattern Replication}
+\label{sec:cross-dataset-robustness}
+Three findings replicate across the two ARCOS measurement runs: (i) all 120 standalone zk-SNARK proofs verify successfully; (ii) A and B remain statistically comparable within each run while C is significantly slower than both; and (iii) the 24.90$\times$ compiler-reported row increase from A to C produces only a 1.74$\times$ median proving-latency increase in both runs. The exact A/B median ordering changes across runs ($B<A$ in Vermont, $A<B$ in West Virginia) and is not interpreted substantively because the A/B differences are non-significant. The final same-circuit comparisons are also non-significant after Holm correction, with absolute median differences ranging from 0.45\% to 1.65\%. The $\pm5\%$ TOST sensitivity analysis establishes equivalence for Circuits A and C; Circuit B remains inconclusive under that chosen margin. Accordingly, the paper claims replication of the qualitative cost pattern rather than strict latency equivalence between dataset sessions.
+
+\subsection{Scalability Considerations}
+The present ablation uses a single authorized-entity Merkle depth (height 8, at most 128 leaves in the evaluated o1js configuration). It therefore does not provide an empirical Merkle-depth scaling curve and should not be read as a general circuit-scalability study. A stronger scalability evaluation would vary tree height / authorized-set size and measure compiler-reported rows, proving latency, memory, and compile time. Parallel proof generation and hardware acceleration are additional engineering directions, but neither is experimentally validated here.
+
+
+\subsection{Trivial SmartContract Proving-Floor Baseline}
+\label{sec:proof-floor}
+To strengthen interpretation of the high fixed prover cost, a separate \texttt{TrivialContract} experiment evaluates a \texttt{ping} method containing one state read and one state write but no transaction commitment, expiry comparator, authorization Merkle path, or replay-nullifier logic. The trivial method contains 314 compiler-reported rows and has a median proof-generation time of 19632.3~ms across 20 trials (mean 19583.8~ms, sample SD 818.4~ms).
+
+\begin{table}[t]
+\caption{Trivial SmartContract Proving-Floor Baseline (n=20)}
+\label{tab:proof_floor}
+\centering
+\begin{tabular}{l c}
+\hline
+\textbf{Metric} & \textbf{Value} \\
+\hline
+Compiler-reported rows & 314 \\
+Compile time & 22.15~s \\
+Median proof generation & 19632.3~ms \\
+Mean $\pm$ sample SD & 19583.8 $\pm$ 818.4~ms \\
+\hline
+\end{tabular}
+\end{table}
+
+The trivial baseline is 97.7--98.1\% of the Circuit A median across the two dataset runs, whereas it is about 56.1--56.4\% of the Circuit C median. This provides direct empirical evidence of a substantial fixed proving/scaffolding floor in the evaluated o1js SmartContract environment. The experiment does \emph{not} isolate the portion of that floor caused specifically by Pickles recursion from generic SmartContract proving scaffolding, so no causal decomposition is claimed.
+
+\subsection{Architectural Comparison with Alternative Zero-Knowledge Proving Systems}
+\label{sec:architectural-comparison}
+
+The isolated \texttt{txn.prove()} latency reported throughout the standalone evaluation (approximately 20--36~s) is substantially higher than the sub-second figures reported for non-recursive Groth16/Circom-snarkjs benchmarks~\cite{kuznetsov_groth16_2026} and for the single-predicate Groth16 recall proof used by ACTMeds~\cite{sitaula_actmeds_2026}. The systems use different proving architectures and workloads, so the observed latency gap must not be interpreted as a controlled head-to-head comparison.
+
+Mina's Kimchi/Pickles proving stack supports recursive composition and has architectural trade-offs distinct from non-recursive Groth16 and from other transparent recursive/folding systems such as Halo/Halo2 and Nova~\cite{bowe_halo_2019,kothapalli_nova_2021}. However, the present application methods do not constitute a profiler that decomposes \texttt{txn.prove()} into ``recursion cost'' versus generic SmartContract scaffolding, polynomial commitments, witness generation, and application logic. The trivial-SmartContract baseline in Section~\ref{sec:proof-floor} empirically demonstrates a large fixed floor in the same o1js environment, but the paper therefore attributes that floor only to shared proving/scaffolding overhead, not specifically to verification of a previous proof. Non-recursive schemes such as Groth16 avoid recursive-composition machinery but introduce different setup and aggregation trade-offs; zk-STARKs~\cite{oude_roelink_systematic_2024}, Halo/Halo2, Nova, and Bulletproofs likewise occupy different design points. Mina's Kimchi/Pickles construction does not require a Groth16-style per-circuit trusted setup (Table~\ref{tab:zkp_architecture_comparison}).
+
+Table~\ref{tab:zkp_architecture_comparison} summarizes these architectural trade-offs at a qualitative level. This comparison is deliberately \emph{architectural rather than empirical}: no claim is made, or should be inferred, that Mina's recursive proving system is faster or slower in absolute terms than Groth16, Halo2, or zk-STARK provers evaluated on an equivalent circuit, since no such head-to-head benchmark was executed in this study (Section~\ref{sec:cross-dataset-comparison}). Table~\ref{tab:zkp_architecture_comparison} provides qualitative context only: application-level compiler-reported row count is not, by itself, a controlled cross-system predictor of proving latency. The table is not a performance ranking, and the empirical A-to-C ratio reported here is not generalized beyond the tested Mina configuration.
+
+\begin{table}[t]
+\caption{Qualitative Architectural Comparison of Zero-Knowledge Proving Systems}
+\label{tab:zkp_architecture_comparison}
+\centering
+\scriptsize
+\begin{tabular}{p{1.6cm} p{1.5cm} p{1.5cm} p{1.6cm}}
+\hline
+\textbf{System} & \textbf{Recursion} & \textbf{Trusted Setup} & \textbf{Indicative Architectural Cost Factors} \\
+\hline
+Groth16 (Circom) & No & Per-circuit & Circuit size (R1CS constraints) \\
+Mina Kimchi/Pickles & Yes (native, Pickles) & No per-circuit trusted setup & Recursive composition / proof-system overhead \\
+Halo2 & Yes (accumulation) & None (transparent) & Accumulation step + circuit size \\
+Nova & Yes (folding) & None (transparent) & Folding step + circuit size \\
+zk-STARK & No (typ.) & None & Proof size / FRI verification \\
+Bulletproofs & No & None & Proof size ($O(\log n)$) \\
+\hline
+\end{tabular}
+\end{table}
+
+This framing also clarifies why the comparison with ACTMeds's Groth16-based ZKRecall mechanism (Section~\ref{sec:relatedwork}) is architectural rather than a direct benchmark: the two systems occupy different points in this design space, and a lower proving latency reported for ACTMeds's single-predicate Groth16 proof does not indicate a general performance advantage of non-recursive proving for pharmaceutical traceability; ACTMeds instead uses a non-recursive Groth16 architecture rather than Mina's Kimchi/Pickles proving stack. A systematic head-to-head benchmark of an equivalent transaction-verification circuit across Groth16, Halo2/Nova, and Mina Kimchi/Pickles would be required to make a direct performance claim, and is identified as future work (Section~\ref{sec:conclusion-future-work}).
+
+
+\subsection{Functional Adversarial Validation Analysis}
+
+Beyond the individual pass/fail outcomes reported in Table~\ref{tab:security_validation}, the twelve final scenarios collectively span distinct layers of the ZK-PharmaTrace architecture rather than testing the same mechanism repeatedly: integrity and confidentiality are enforced at the storage and encryption layer, proof validity at the zk-SNARK verification layer, and authorization, replay protection, and root governance at the on-chain contract layer. A successful attack would need to defeat multiple independent layers simultaneously, since compromising one property (e.g., forging a proof) does not by itself grant access to another (e.g., decrypting the underlying payload without the correct key).
+
+The final post-fix regression runs validate the implemented protection mechanisms under one execution of each of the 12 scenarios on Dataset~1/Vermont and one on Dataset~2/West Virginia (24 scenario executions total; Table~\ref{tab:security_validation}). They do not represent a complete penetration-testing campaign against a production-scale deployment; systematic fuzzing, timing-side-channel analysis, and repeated adversarial trials remain outside the current scope.
+
+\section{Limitations}
+\label{sec:limitations}
+
+The evaluation uses real-world ARCOS distribution records with benchmark augmentation of fields that ARCOS does not report and relies on external IPFS infrastructure through Pinata. \texttt{drugId} is encoded from the real ARCOS NDC and the implementation variable \texttt{manufacturerId} is encoded from the real ARCOS reporter DEA number; the latter is treated as an authorized reporting-entity identifier rather than a manufacturer-role label supplied by ARCOS. \texttt{batchId} is deterministically derived from source fields. ARCOS does not provide manufacturer-reported product-expiry dates: the general mapping utility derives a historical transaction-date-plus-730-days value, normalized to Unix milliseconds in the accompanying code, whereas the timed A/B/C and B0 harnesses use a synthetic future benchmark timestamp. Consequently, the evaluated records are real distribution transactions augmented for prototype execution, but the derived/synthetic traceability fields must not be interpreted as manufacturer-reported batch or expiry data.
+
+\begin{table}[t]
+\caption{Provenance of ZK-PharmaTrace Transaction Attributes}
+\label{tab:attribute_provenance}
+\centering
+\scriptsize
+\begin{tabular}{p{0.31\columnwidth} p{0.62\columnwidth}}
+\hline
+\textbf{Attribute} & \textbf{Source} \\
+\hline
+drugId & ARCOS (real) \\
+manufacturerId (reporting-entity ID) & ARCOS reporter DEA (real) \\
+batchId & Deterministic derivation from ARCOS fields \\
+expiryDate & Historical mapper: derived in Unix ms; timed A/B/C and B0: synthetic future benchmark value \\
+\hline
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:attribute_provenance} summarizes this attribute-level provenance so that the distinction between directly sourced and derived fields is unambiguous to the reader. The experiments demonstrate system feasibility but do not represent a large-scale production deployment. Future evaluations should include larger datasets, real pharmaceutical stakeholders, and extended blockchain network testing.
+
+The dataset represents case studies based on Addison County, Vermont (oxycodone) and West Virginia (hydrocodone) distribution transactions during 2016. While evaluating two independent datasets strengthens confidence that the observed performance characteristics are not an artifact of a single geographic or pharmaceutical context, two datasets remain a limited sample of the full space of drugs, regions, and time periods. Therefore, the results should not be interpreted as a nationally representative pharmaceutical supply-chain evaluation, and performance or authorization patterns observed here may not generalize to other drugs, regions, or time periods without further evaluation.
+
+A further sampling limitation applies specifically to the standalone A/B/C proving benchmark: the harness loads the first 50 parsed records from each selected ARCOS file and cycles through the eligible authorized-entity records within that fixed pool. The full dataset sizes reported in Tables~\ref{tab:multi_dataset}--\ref{tab:arcos_dataset_d2} therefore characterize the source extracts, not the number of distinct records consumed by the 60 timed A/B/C transactions. This design is appropriate for repeated circuit-cost characterization but does not constitute exhaustive performance sampling over every transaction in either extract.
+
+Although IPFS provides decentralized content addressing, the current implementation relies on Pinata as a pinning service. Data availability therefore partially depends on the availability and reliability of this external pinning provider rather than on IPFS's decentralized properties alone. In addition, the standalone IPFS benchmark uses identical synthetic payload-size construction in the D1- and D2-labelled sessions, so those rows must not be interpreted as a test of dataset-specific record content. The same encrypted blob is reused across the three repetitions for each nominal size, producing one content-addressed CID per size in the archived runs, so gateway caching is an additional uncontrolled factor in the retrieval measurements. Future implementations may evaluate distributed pinning strategies, self-hosted IPFS nodes, and real serialized batch payloads at larger sizes.
+
+The evaluation does not implement production AES key distribution, rotation, revocation, or hardware-backed custody. AES keys are generated and held locally by the benchmark process, separately from wallet signing keys. Consequently, the current results characterize cryptographic operation cost and failure handling rather than an end-to-end multi-stakeholder key-management service.
+
+All blockchain execution measurements are obtained on \texttt{Mina.LocalBlockchain}. These measurements exercise zkApp proving and local state-transition logic but do not measure Devnet/Mainnet propagation, inclusion, confirmation latency, fees, or validator/network variability.
+
+Two further limitations concern the measurement process itself. First, an earlier measurement campaign encountered an anomalous system-sleep event; the affected run was discarded and the measurement repeated after disabling sleep. Second, the final isolated proving measurements remain session-dependent: sample-SD coefficients of variation range from 3.26--3.87\% across A--C in Dataset~1 and 4.92--8.44\% in Dataset~2. In the final measurements, same-circuit differences between the two dataset runs are not statistically significant after Holm correction; nevertheless, each dataset was still measured in its own session, so a controlled multi-machine, multi-session design with randomized dataset order would be required before attributing or excluding small source-data effects causally.
+
+The final implementation closes the earlier \texttt{expirySlot}/\texttt{expiryDate} binding gap by constraining the committed private timestamp to the interval represented by the supplied global slot before checking slot freshness. The remaining expiry limitation is data provenance rather than circuit consistency: ARCOS does not report manufacturer product-expiry dates, so the timed A/B/C and B0 harnesses use a synthetic future benchmark \texttt{expiryDate}. The results therefore validate the implemented expiry-consistency/freshness mechanism, but must not be interpreted as validation of manufacturer-reported product-expiry data.
+
+The final end-to-end harness also replaces the earlier split payload/witness representation with a canonical \texttt{TraceRecordV1}: \texttt{drugId}, \texttt{batchId}, \texttt{manufacturerId}, \texttt{expiryDate}, \texttt{quantity}, and \texttt{nonce} are serialized in the AES-256-GCM plaintext using the same values supplied to the commitment/proof witness. All ten final integration runs pass both retrieved-ciphertext-integrity and decrypted-record/witness equality checks. The integration evaluation nevertheless remains limited to five runs per dataset and to \texttt{Mina.LocalBlockchain}. Likewise, the functional adversarial suite executes each of its 12 scenarios only once per dataset; the 24/24 pass result demonstrates regression-path correctness, not a repeated-trial estimate of attack-detection reliability.
+
+
+\section{Conclusion and Future Work}
+\label{sec:conclusion-future-work}
+
+ZK-PharmaTrace demonstrates an executable privacy-preserving pharmaceutical traceability prototype evaluated on \texttt{Mina.LocalBlockchain}. Dataset~1 is the 1,889-record oxycodone extract from Addison County, Vermont, and Dataset~2 is the 6,278-record hydrocodone extract from West Virginia. Across the two independent measurement runs, all 120 standalone zk-SNARK trials complete successfully. Circuits A, B, and C contain 439, 469, and 10,932 compiler-reported rows; the 24.90$\times$ A-to-C compiler-reported row increase corresponds to only a 1.74$\times$ increase in isolated median \texttt{txn.prove()} latency in both runs. A and B remain statistically comparable within each run, whereas C is consistently and significantly slower with a large rank-based effect, yielding the replicated qualitative pattern $A\approx B\ll C$. Same-circuit comparisons are not significant after Holm correction in the final measurements.
+
+The final implementation also strengthens the system semantics beyond the earlier prototype: the committed \texttt{expiryDate} is bound in-circuit to its supplied global slot; reporting-entity authorization is bound to the transaction-signing wallet public key; and the end-to-end \texttt{TraceRecordV1} uses identical proof-relevant values for encrypted plaintext and the private witness, with all ten integration runs passing ciphertext-integrity and record/witness equality checks. The 12-scenario adversarial regression suite passes 12/12 on Dataset~1 and 12/12 on Dataset~2 (24 scenario executions total). A separate 314-row trivial SmartContract baseline proves in a median 19.63~s, providing empirical evidence of a substantial shared proving/scaffolding floor and helping explain why large application-level row growth produces a much smaller latency multiplier.
+
+Future work includes actual Mina Devnet transaction-inclusion and confirmation-latency measurement, production-grade AES key distribution/rotation/revocation, larger and more diverse pharmaceutical datasets with manufacturer-reported batch/expiry fields, repeated adversarial trials beyond the present one-execution-per-scenario regression design, systematic fuzz testing and formal verification, timing-side-channel analysis, empirical Merkle-depth scaling, real-record IPFS batch-size scaling, and controlled multi-machine/multi-session benchmarking. A head-to-head benchmark using equivalent circuits across Mina Kimchi/Pickles, Groth16, Halo2/Nova, and other proof systems would also be required for controlled cross-system performance claims.
+
+\section*{Data and Code Availability}
+
+The ARCOS-derived transaction samples were obtained from the publicly accessible ARCOS Query Builder. The paper reports the extraction parameters required to regenerate equivalent public samples (Dataset 1: oxycodone, Addison County, Vermont, 2016; Dataset 2: hydrocodone, West Virginia, 2016). The accompanying reproducibility package contains the \texttt{PharmaTraceContract} source, experiment scripts, frozen paper-result JSON files for both datasets, shared statistical helpers, and an Excel workbook containing the plotted values, formula-based summaries, and native editable charts for Figures~3--6. The complete source code, datasets, benchmark results, and reproducibility package are publicly available at \url{https://github.com/mtabash12/zk-pharmatrace}.
+All experimental code, statistical analyses, documentation, and supporting materials were prepared, reviewed, tested, and validated by the authors.
+
+\section*{Author Contributions}
+M. Tabash: Conceptualization, Methodology, Software, Investigation, Formal Analysis, Data Curation, Visualization, Writing -- Original Draft. M. Alsbakhi: Methodology, Validation, Writing -- Review \& Editing. A. AbuSamra: Supervision, Validation, Writing -- Review \& Editing. All authors have read and agreed to the published version of the manuscript.
+
+\section*{Funding}
+This research received no external funding.
+
+\section*{Conflict of Interest}
+The authors declare that they have no known competing financial interests or personal relationships that could have appeared to influence the work reported in this paper.
+
+\section*{Declaration of Generative AI and AI-Assisted Technologies in the Manuscript Preparation Process}
+During the preparation of this work, the authors used ChatGPT (OpenAI) and Claude (Anthropic) to support editing of the manuscript text for clarity and language, and to assist with formatting and organizational tasks during the preparation of the reproducibility package. These tools were not used to generate research results, design the system architecture, perform statistical analysis, or draw scientific conclusions. After using these tools, the authors reviewed and edited the content as needed and take full responsibility for the content of the published article.
+
+\section*{Ethics and Integrity Statements}
+\textbf{Ethics approval:} Not applicable. This study uses publicly available pharmaceutical distribution records and does not involve human participants, animals, or identifiable patient data.
+
+\textbf{Patient consent:} Not applicable.
+
+\textbf{Permission to reproduce material from other sources:} Not applicable; the figures and tables in this manuscript are original to this work.
+
+\textbf{Clinical trial registration:} Not applicable.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
